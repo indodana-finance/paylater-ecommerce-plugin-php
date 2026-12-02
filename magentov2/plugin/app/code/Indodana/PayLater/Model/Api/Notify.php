@@ -2,8 +2,6 @@
 
 namespace Indodana\PayLater\Model\Api;
 
-require_once( dirname(dirname(dirname(__FILE__))) . '/vendor/autoload.php');
-
 use IndodanaCommon\IndodanaInterface;
 use IndodanaCommon\IndodanaCommon;
 use IndodanaCommon\IndodanaConstant;
@@ -19,10 +17,12 @@ class Notify implements \Indodana\PayLater\Api\NotifyInterface
     protected $_helper;
     protected $_dir;
     protected $_coretransaction;
+    protected $_orderRepository;
 
     public function __construct
     (
       \Magento\Sales\Api\Data\OrderInterface $order,
+      \Magento\Sales\Api\OrderRepositoryInterface $orderRepository,
       \Indodana\PayLater\Helper\Transaction $transaction,
       \Indodana\PayLater\Helper\Data $helper,
       \Magento\Framework\App\Filesystem\DirectoryList $directoryList,
@@ -30,6 +30,7 @@ class Notify implements \Indodana\PayLater\Api\NotifyInterface
     )
     {
       $this->_order = $order;
+      $this->_orderRepository = $orderRepository;
       $this->_transaction = $transaction;
       $this->_helper = $helper;
       $this->_dir = $directoryList;
@@ -156,7 +157,7 @@ class Notify implements \Indodana\PayLater\Api\NotifyInterface
           return $this->printResponse(
             [
               'status'  => 'REJECTED',
-              'message' => "Order not found for merchant order id: ${orderId}"
+              'message' => "Order not found for merchant order id: {$orderId}"
             ],
             $namespace
           );
@@ -166,7 +167,7 @@ class Notify implements \Indodana\PayLater\Api\NotifyInterface
           return $this->printResponse(
             [
               'status'  => 'REJECTED',
-              'message' => "Invalid transaction status: ${transactionStatus} for merchant order id: ${orderId}"
+              'message' => "Invalid transaction status: {$transactionStatus} for merchant order id: {$orderId}"
             ],
             $namespace
           );
@@ -198,11 +199,10 @@ class Notify implements \Indodana\PayLater\Api\NotifyInterface
         $transactionSave->save();  
         // Set order as success
         // -----
-        $order
-          ->addStatusToHistory(
-            $this->_helper->getDefaultOrderSuccessStatus(),
-            'Order on Indodana is successfully completed'
-          )
-          ->save();
+        $order->addCommentToStatusHistory(
+          'Order on Indodana is successfully completed',
+          $this->_helper->getDefaultOrderSuccessStatus()
+        );
+        $this->_orderRepository->save($order);
       }    
 }

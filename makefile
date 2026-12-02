@@ -150,8 +150,11 @@ magento1-log-tail:
 
 # Magento V2
 # ----------------------------------
-magentov2_build_dir=.build/magentov2/upload
+# The local shop runs in Docker (magentov2/dev), see "Local Development" in magentov2/README.md
 magentov2_dir = ./magentov2
+magentov2_shop_dir = ./magentov2/upload
+magentov2_compose = HOST_UID=$$(id -u) HOST_GID=$$(id -g) docker compose -f $(magentov2_dir)/dev/docker-compose.yml
+magentov2_bin_magento = $(magentov2_compose) exec -T php php bin/magento
 
 magentov2-install-dependencies:
 	cd ./magentov2/ && composer install
@@ -159,14 +162,81 @@ magentov2-install-dependencies:
 magentov2-build:
 	./build-magentov2
 
-magentov2-test:
-	$(magentov2_dir)/vendor/bin/
+# One-time: install a Magento dev shop into magentov2/upload, then deploy the plugin into it
+magentov2-magento-install: magentov2-install-dependencies
+	$(magentov2_dir)/dev/install-magento
+	$(MAKE) magentov2-deploy
+	$(magentov2_bin_magento) setup:upgrade
+	$(MAKE) magentov2-seed
+	@$(MAKE) -s magentov2-urls
 
-magentov2-serve: magentov2-build
-	php7.3 -S localhost:6301 -t $(magentov2_build_dir)
+# Build the plugin and copy it into the local shop
+magentov2-deploy: magentov2-up magentov2-build
+	mkdir -p $(magentov2_shop_dir)/app/code/Indodana/PayLater
+	rsync -a --delete --exclude log/ .build/magentov2/plugin/app/code/Indodana/PayLater/ $(magentov2_shop_dir)/app/code/Indodana/PayLater/
+	rm -rf ./magentov2/upload/generated/code/Indodana
+	$(magentov2_bin_magento) module:enable Indodana_PayLater
+	$(magentov2_bin_magento) cache:flush
+
+magentov2-serve: magentov2-up
+	$(MAKE) magentov2-deploy
+	$(MAKE) magentov2-seed
+	@$(MAKE) -s magentov2-urls
+	@echo "If module.xml or db_schema.xml changed, run: make magentov2-magento CMD=setup:upgrade"
+
+# Make sure the shop has an in-stock product, IDR 10,000 flat-rate shipping and Indodana PayLater
+# enabled at checkout. Safe to re-run; magentov2-serve runs it every time.
+# Pass sandbox keys once to store them: make magentov2-seed INDODANA_API_KEY=... INDODANA_API_SECRET=...
+magentov2-seed: magentov2-up
+	$(magentov2_compose) exec -T php php /opt/indodana-dev/seed-catalog.php
+	$(magentov2_bin_magento) indexer:set-mode realtime
+	$(magentov2_bin_magento) indexer:reindex
+	$(magentov2_bin_magento) config:set payment/indodanapayment/active 1
+	$(magentov2_bin_magento) config:set payment/indodanapayment/environment SANDBOX
+	$(magentov2_bin_magento) config:set carriers/flatrate/price 10000
+	@if [ -n "$(INDODANA_API_KEY)" ] && [ -n "$(INDODANA_API_SECRET)" ]; then \
+		$(magentov2_bin_magento) config:set payment/indodanapayment/api_key_sandbox "$(INDODANA_API_KEY)" && \
+		$(magentov2_bin_magento) config:set payment/indodanapayment/api_secret_sandbox "$(INDODANA_API_SECRET)"; \
+	elif ! $(magentov2_bin_magento) config:show payment/indodanapayment/api_key_sandbox >/dev/null 2>&1; then \
+		echo "Note: no Indodana sandbox API key set. Pass INDODANA_API_KEY and INDODANA_API_SECRET, or set them in the admin."; \
+	fi
+	$(magentov2_bin_magento) cache:flush
+
+# Start the shop containers and public tunnel if they are not running (no-op when they are),
+# and point Magento at the tunnel's https URL (Indodana only accepts https URLs)
+magentov2-up: magentov2-check-shop
+	$(magentov2_compose) up -d --wait db opensearch
+	$(magentov2_compose) up -d --wait php tunnel
+	$(magentov2_dir)/dev/set-base-url
+
+# Print the shop's current public URLs
+magentov2-urls: magentov2-check-shop
+	@url=$$(cat $(magentov2_shop_dir)/var/dev-base-url.txt); \
+	echo ""; \
+	echo "Shop (public, via Cloudflare tunnel): $${url}"; \
+	echo "Test product: $${url}indodana-test-product.html"; \
+	echo "Admin: $${url}admin (login in $(magentov2_shop_dir)/var/dev-admin-password.txt)"; \
+	echo "The tunnel URL changes when the tunnel restarts. Run make magentov2-stop when done testing."
+
+# Replace the admin password with a new random one (saved in magentov2/upload/var/dev-admin-password.txt)
+magentov2-admin-password: magentov2-up
+	$(magentov2_compose) exec -T php php /opt/indodana-dev/admin-password.php $(or $(ADMIN_USER),admin)
+
+magentov2-stop:
+	$(magentov2_compose) stop
+
+# Run any bin/magento command in the shop, e.g. make magentov2-magento CMD="setup:upgrade"
+magentov2-magento: magentov2-up
+	$(magentov2_bin_magento) $(CMD)
 
 magentov2-log-tail:
-	tail -f ./$(magentov2_build_dir)/var/log/Indodana/info.log
+	tail -F $(magentov2_shop_dir)/var/log/Indodana/info.log
+
+magentov2-check-shop:
+	@if [ ! -f $(magentov2_shop_dir)/app/etc/env.php ]; then \
+		echo "No Magento 2 shop installed in $(magentov2_shop_dir). Run: make magentov2-magento-install"; \
+		exit 1; \
+	fi
 
 
 

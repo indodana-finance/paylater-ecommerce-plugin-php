@@ -2,20 +2,21 @@
 
 namespace Indodana\PayLater\Controller\Index;
 
-require_once( dirname(dirname(dirname(__FILE__))) . '/vendor/autoload.php');
-
 use Indodana\PayLater\Helper\Transaction;
 use Indodana\PayLater\Helper\Data;
 use IndodanaCommon\IndodanaInterface;
 use IndodanaCommon\IndodanaCommon;
 use IndodanaCommon\IndodanaConstant;
 use IndodanaCommon\IndodanaLogger;
+use Magento\Framework\App\Action\HttpGetActionInterface;
+use Magento\Framework\App\Action\HttpPostActionInterface;
 
-class Redirectto extends \Magento\Framework\App\Action\Action
+class Redirectto extends \Magento\Framework\App\Action\Action implements HttpGetActionInterface, HttpPostActionInterface
 {
     protected $_resultFactory;
     protected $_transaction;
     protected $_request;
+    protected $_helper;
     protected $_checkoutSession;
     protected $_orderFactory;
     protected $_orderRepository;
@@ -38,14 +39,14 @@ class Redirectto extends \Magento\Framework\App\Action\Action
         $this->_orderFactory = $orderFactory;
         $this->_helper = $helper;
         $this->_orderRepository = $orderRepository;
-        
+
         return parent::__construct($context);
     }
 
     public function getRealOrderId()
     {
         $lastorderId = $this->_checkoutSession->getLastOrderId();
-                       
+
         return $lastorderId;
     }
 
@@ -60,7 +61,7 @@ class Redirectto extends \Magento\Framework\App\Action\Action
     }
 
     public function execute()
-    {   $namespace = '[Magentov2 - Indodana\PayLater\Controller\Index\Redirectto\execute]';            
+    {   $namespace = '[Magentov2 - Indodana\PayLater\Controller\Index\Redirectto\execute]';
         $post = $this->_request->getPostValue();
         $paytype=$post['paytype'];
         IndodanaLogger::info(
@@ -69,16 +70,16 @@ class Redirectto extends \Magento\Framework\App\Action\Action
               $namespace,
               $this->getRealOrderId()
             )
-          );            
+          );
 
-        $order= $this->getOrder();     
+        $order= $this->getOrder();
         IndodanaLogger::info(
             sprintf(
               '%s $order.getId() : %s',
               $namespace,
               $order->getId()
             )
-          );            
+          );
 
         if ($order) {
             IndodanaLogger::info(
@@ -88,12 +89,11 @@ class Redirectto extends \Magento\Framework\App\Action\Action
                   $this->_helper->getDefaultOrderPendingStatus()
                 )
               );
-            $order
-              ->addStatusToHistory(
-                $this->_helper->getDefaultOrderPendingStatus(),
-                'Order has been placed on Indodana'
-              )
-              ->save();
+            $order->addCommentToStatusHistory(
+                'Order has been placed on Indodana',
+                $this->_helper->getDefaultOrderPendingStatus()
+            );
+            $this->_orderRepository->save($order);
         }
 
         $checkout =  $this->_transaction->checkOut($order,$paytype);

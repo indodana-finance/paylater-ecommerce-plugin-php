@@ -2,36 +2,37 @@
 
 namespace Indodana\PayLater\Controller\Index;
 
-require_once( dirname(dirname(dirname(__FILE__))) . '/vendor/autoload.php');
-
+use Exception;
+use IndodanaCommon\IndodanaLogger;
+use Magento\Framework\App\Action\HttpGetActionInterface;
 use Indodana\PayLater\Helper\Transaction;
 
-class Cancel extends \Magento\Framework\App\Action\Action
+class Cancel extends \Magento\Framework\App\Action\Action implements HttpGetActionInterface
 {
     protected $_resultFactory;
     protected $_transaction;
-    protected $_request;
     protected $_helper;
     protected $_checkoutSession;
     protected $_orderFactory;
+    protected $_orderRepository;
 
-    public function __construct(        
-        \Magento\Framework\Controller\Result\RedirectFactory $pageFactory,        
+    public function __construct(
+        \Magento\Framework\Controller\Result\RedirectFactory $pageFactory,
         \Magento\Framework\App\Action\Context $context,
         \Indodana\PayLater\Helper\Transaction $transaction,
-        \Magento\Framework\App\Request\Http $request,
         \Magento\Checkout\Model\Session $checkoutSession,
         \Magento\Sales\Model\OrderFactory $orderFactory,
-        \Indodana\PayLater\Helper\Data $helper
+        \Indodana\PayLater\Helper\Data $helper,
+        \Magento\Sales\Api\OrderRepositoryInterface $orderRepository
     )
     {
-        $this->_resultFactory = $pageFactory; 
+        $this->_resultFactory = $pageFactory;
         $this->_transaction = $transaction;
-        $this->_request = $request;
         $this->_checkoutSession = $checkoutSession;
         $this->_orderFactory = $orderFactory;
-        $this->_helper=$helper;
-        return parent::__construct($context);       
+        $this->_helper = $helper;
+        $this->_orderRepository = $orderRepository;
+        return parent::__construct($context);
     }
 
     public function getRealOrderId()
@@ -52,22 +53,18 @@ class Cancel extends \Magento\Framework\App\Action\Action
         return false;
     }
 
-    public function execute(){
+    public function execute()
+    {
         $namespace = '[MagentoV2-Indodana\PayLater\Controller\Index\cancel]';
-        // Redirect to home page for invalid request
-        if ($_SERVER['REQUEST_METHOD'] !== 'GET') {            
-            return; 
-        }
 
         try {
-            $order = $this->getOrder();        
+            $order = $this->getOrder();
             if ($order) {
-                $order
-                ->addStatusToHistory(
-                    $this->_helper->getDefaultOrderFailedStatus(),
-                    'Failed to complete order on Indodana'
-                )
-                ->save();
+                $order->addCommentToStatusHistory(
+                    'Failed to complete order on Indodana',
+                    $this->_helper->getDefaultOrderFailedStatus()
+                );
+                $this->_orderRepository->save($order);
             }
         } catch (Exception $e) {
             IndodanaLogger::error(
@@ -78,7 +75,7 @@ class Cancel extends \Magento\Framework\App\Action\Action
             )
             );
         }
-                
+
         $resultRedirect=$this->_resultFactory->create();
         $resultRedirect->setPath('checkout/cart');
 

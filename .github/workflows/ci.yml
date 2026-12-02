@@ -75,3 +75,85 @@ jobs:
     - name: Run test suite
       working-directory: ${{ env.working-directory }}
       run: composer test
+
+  common-tests-sdk3:
+    name: Run Indodana Common tests with SDK 3
+
+    runs-on: ${{ matrix.operating-systems }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        operating-systems:
+          - ubuntu-latest
+        php-versions:
+          - '8.3'
+          - '8.4'
+          - '8.5'
+
+    env:
+      extensions: curl, json, mbstring, xdebug
+      working-directory: ./packages/common
+
+    steps:
+    - name: Clone repository
+      uses: actions/checkout@v4
+
+    - name: Setup PHP
+      uses: shivammathur/setup-php@v2
+      with:
+        php-version: ${{ matrix.php-versions }}
+        extensions: ${{ env.extensions }}
+        coverage: xdebug
+
+    - name: Update to SDK 3
+      working-directory: ${{ env.working-directory }}
+      run: composer update indodana/indodana-paylater-sdk phpunit/phpunit mockery/mockery php-mock/php-mock-mockery --with-all-dependencies --no-progress
+
+    - name: Run test suite
+      working-directory: ${{ env.working-directory }}
+      run: composer test
+
+  magentov2-build:
+    name: Build and lint Magento 2 plugin
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        php-versions:
+          - '8.3'
+          - '8.4'
+          - '8.5'
+
+    steps:
+    - name: Clone repository
+      uses: actions/checkout@v4
+
+    - name: Setup PHP
+      uses: shivammathur/setup-php@v2
+      with:
+        php-version: ${{ matrix.php-versions }}
+        extensions: curl, json, mbstring
+
+    - name: Validate composer.json and composer.lock
+      working-directory: ./magentov2
+      run: composer validate
+
+    - name: Install dependencies
+      working-directory: ./magentov2
+      run: composer install --prefer-dist --no-progress
+
+    - name: Build the plugin (zip and Composer layouts)
+      run: make magentov2-build
+
+    - name: Validate the Composer package
+      working-directory: ./.build/magentov2/composer
+      run: composer validate --no-check-publish
+
+    - name: Lint PHP files
+      # xargs exits non-zero if any file fails, which fails the step
+      run: |
+        find .build/magentov2/plugin .build/magentov2/composer -name '*.php' -print0 \
+          | xargs -0 -n1 php -l > /dev/null

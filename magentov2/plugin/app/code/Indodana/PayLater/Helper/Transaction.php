@@ -1,7 +1,6 @@
 <?php
 
 namespace Indodana\PayLater\Helper;
-require_once( dirname(dirname(__FILE__)) . '/vendor/autoload.php');
 use IndodanaCommon\IndodanaInterface;
 use IndodanaCommon\IndodanaCommon;
 use IndodanaCommon\IndodanaConstant;
@@ -15,7 +14,6 @@ class Transaction extends AbstractHelper implements IndodanaInterface
   protected $_customer;
   protected $_urlInterface;
   protected $_dir;
-  protected $objectManager;
   protected $imageHelperFactory;
   protected $_storeManager;
   protected $_currency;
@@ -42,10 +40,11 @@ class Transaction extends AbstractHelper implements IndodanaInterface
           $this->imageHelperFactory = $imageHelperFactory;
           $this->_storeManager = $storeManager;
           $this->_currency = $currency;
-          $this->objectManager = \Magento\Framework\App\ObjectManager::getInstance();
 
           /// use by indodana logger
-          define('INDODANA_LOG_DIR',$this->_dir->getPath('log'). DIRECTORY_SEPARATOR . 'Indodana' . DIRECTORY_SEPARATOR );
+          if (!defined('INDODANA_LOG_DIR')) {
+            define('INDODANA_LOG_DIR',$this->_dir->getPath('log'). DIRECTORY_SEPARATOR . 'Indodana' . DIRECTORY_SEPARATOR );
+          }
 
           if (!is_dir(INDODANA_LOG_DIR)) {
             mkdir(INDODANA_LOG_DIR, 0777, true);
@@ -159,14 +158,12 @@ class Transaction extends AbstractHelper implements IndodanaInterface
 
   public function getCustomerDetails($order)
   {
-    $customerFactory = $this->objectManager->get('\Magento\Customer\Model\CustomerFactory')->create();
     $customerId = $order->getCustomerId();
-    $customer = $customerFactory->load($customerId);
     // Get phone from billing address whenever possible
     $phone = $order->getBillingAddress()->getTelephone();
     // If the user didn't login, customer won't exist
     // Therefore, we will get the billing address instead
-    if (!$customer->getId()) {
+    if (!$customerId) {
       $billingAddress = $order->getBillingAddress();
 
       return [
@@ -176,6 +173,8 @@ class Transaction extends AbstractHelper implements IndodanaInterface
         'phone'     => $phone,
       ];
     }
+
+    $customer = $this->_customer->getById($customerId);
 
     return [
       'firstName' => $customer->getFirstname(),

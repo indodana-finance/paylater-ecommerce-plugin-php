@@ -5,7 +5,10 @@ use IndodanaCommon\Utils;
 
 class AuthTest extends TestCase
 {
-  protected function setUp()
+  protected $authUtil;
+
+  /** @before */
+  public function setUpMocks()
   {
     $this->authUtil = new Utils\Auth();
   }
@@ -40,7 +43,7 @@ class AuthTest extends TestCase
 
     $this->assertSame(
       $credentials,
-      $this->authUtil->getBearerCredentials("Bearer ${credentials}")
+      $this->authUtil->getBearerCredentials("Bearer {$credentials}")
     );
   }
 }

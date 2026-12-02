@@ -1,6 +1,65 @@
 #!/bin/sh
+# Builds the Magento 2 plugin in two layouts:
+#   .build/magentov2/plugin    zip install: copy plugin/app/ into the Magento root. Bundles its own vendor/.
+#   .build/magentov2/composer  Composer package (indodana/indodana-paylater-magento2). Bundles the
+#                              IndodanaCommon code (not on Packagist); the SDK comes from Packagist.
+# Set MAGENTOV2_VERSION (e.g. 2.0.0) to stamp the Composer package version; release.yml does this.
+#
+# Unlike the shared build_plugin, this skips magentov2/upload (local Magento shop, several GB)
+# and magentov2/dev (Docker tooling), so builds stay fast when a local shop is installed.
 set -e
 
-. ./build
+GREEN='\033[0;32m'
+NC='\033[0m'
+VERSION="${MAGENTOV2_VERSION:-0.0.0}"
 
-build_plugin "magentov2" "app/code/Indodana/PayLater"
+echo "${GREEN}[BUILD]${NC} Cleaning old files..."
+rm -rf .build/magentov2
+mkdir -p .build/magentov2
+
+echo "${GREEN}[BUILD]${NC} Copying magentov2 to .build/magentov2..."
+for path in magentov2/*; do
+  case "$(basename "$path")" in
+    upload|dev) continue ;;
+  esac
+  cp -Lr "$path" .build/magentov2/
+done
+
+# Zip layout: bundle composer dependencies inside the module
+cp -Lr .build/magentov2/vendor .build/magentov2/plugin/app/code/Indodana/PayLater/
+
+# packages/common is a symlink, so a local copy may carry its own dev vendor/ and tests/.
+# They are not autoloaded and must not ship.
+rm -rf .build/magentov2/plugin/app/code/Indodana/PayLater/vendor/indodana/indodana-paylater-ecommerce-common/vendor
+rm -rf .build/magentov2/plugin/app/code/Indodana/PayLater/vendor/indodana/indodana-paylater-ecommerce-common/tests
+
+echo "${GREEN}[BUILD]${NC} Building Composer package ${VERSION} in .build/magentov2/composer..."
+mkdir -p .build/magentov2/composer/lib
+for path in magentov2/plugin/app/code/Indodana/PayLater/*; do
+  case "$(basename "$path")" in
+    vendor|autoload.php) continue ;;
+  esac
+  cp -Lr "$path" .build/magentov2/composer/
+done
+cp -Lr packages/common/src .build/magentov2/composer/lib/IndodanaCommon
+
+cat > .build/magentov2/composer/composer.json <<EOF
+{
+  "name": "indodana/indodana-paylater-magento2",
+  "description": "Indodana PayLater payment method for Magento 2.4.7+",
+  "type": "magento2-module",
+  "version": "${VERSION}",
+  "require": {
+    "php": "^8.3",
+    "magento/framework": "^103.0.7",
+    "indodana/indodana-paylater-sdk": "^3.0"
+  },
+  "autoload": {
+    "files": ["registration.php"],
+    "psr-4": {
+      "Indodana\\\\PayLater\\\\": "",
+      "IndodanaCommon\\\\": "lib/IndodanaCommon/"
+    }
+  }
+}
+EOF

@@ -1,0 +1,71 @@
+#!/bin/sh
+# Installs a local Magento 2 dev shop into magentov2/upload using Docker.
+# Run it through `make magentov2-magento-install` from the repository root.
+# Safe to re-run: finished steps are skipped.
+set -e
+
+cd "$(dirname "$0")"
+
+# Local-only test values; override with environment variables if needed.
+# Without ADMIN_PASSWORD a random one is generated and saved to magentov2/upload/var/dev-admin-password.txt
+# (the shop is reachable through a public tunnel, so no fixed default password).
+MAGENTO_VERSION=${MAGENTO_VERSION:-2.4.8-p5}
+ADMIN_USER=${ADMIN_USER:-admin}
+CUSTOM_ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+ADMIN_PASSWORD=${ADMIN_PASSWORD:-Dev$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')7}
+ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}
+BASE_URL=http://localhost:6302/
+
+export HOST_UID="$(id -u)"
+export HOST_GID="$(id -g)"
+
+compose() { docker compose "$@"; }
+magento() { compose exec -T php php bin/magento "$@"; }
+step() { printf '\n\033[0;32m[MAGENTO]\033[0m %s\n' "$1"; }
+
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker is not running. Start Docker Desktop and try again."
+  exit 1
+fi
+
+mkdir -p ../upload
+
+step "Starting PHP, MariaDB and OpenSearch containers (first run builds the PHP image)"
+compose up -d --build --wait db opensearch
+compose up -d --build php
+
+if [ ! -f ../upload/composer.json ]; then
+  step "Downloading Magento ${MAGENTO_VERSION} from the Mage-OS mirror (no Marketplace keys needed)"
+  compose exec -T php composer create-project --no-interaction --no-progress \
+    --repository-url=https://mirror.mage-os.org/ \
+    "magento/project-community-edition=${MAGENTO_VERSION}" .
+else
+  step "Magento code already in magentov2/upload, skipping download"
+fi
+
+if [ ! -f ../upload/app/etc/env.php ]; then
+  step "Installing Magento"
+  magento setup:install \
+    --base-url="$BASE_URL" \
+    --db-host=db --db-name=magento --db-user=magento --db-password=magento \
+    --search-engine=opensearch --opensearch-host=opensearch --opensearch-port=9200 \
+    --admin-firstname=Admin --admin-lastname=Local \
+    --admin-email="$ADMIN_EMAIL" --admin-user="$ADMIN_USER" --admin-password="$ADMIN_PASSWORD" \
+    --backend-frontname=admin \
+    --language=en_US --currency=IDR --timezone=Asia/Jakarta --use-rewrites=1
+
+  if [ -z "$CUSTOM_ADMIN_PASSWORD" ]; then
+    compose exec -T php php /opt/indodana-dev/admin-password.php "$ADMIN_USER"
+  fi
+else
+  step "Magento already installed, skipping setup:install"
+fi
+
+step "Applying dev settings: developer mode, realtime indexers, no admin 2FA, IDR currency"
+magento deploy:mode:set developer
+# No cron runs in this dev shop, so "Update by Schedule" indexers would never update
+magento indexer:set-mode realtime
+magento module:disable Magento_AdminAdobeImsTwoFactorAuth Magento_TwoFactorAuth || true
+magento config:set currency/options/base IDR
+magento config:set currency/options/default IDR
+magento config:set currency/options/allow IDR

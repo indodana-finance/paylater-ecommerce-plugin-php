@@ -9,14 +9,12 @@ use IndodanaCommon\IndodanaConfiguration;
 use IndodanaCommon\IndodanaHelper;
 use IndodanaCommon\IndodanaLogger;
 use IndodanaCommon\IndodanaService;
-use IndodanaCommon\IndodanaSentry;
 
 class IndodanaCommon
 {
   const CONSTRUCTOR_ERROR_MESSAGE = 'Invalid Indodana configuration.';
   const GET_INSTALLMENT_OPTIONS_ERROR_MESSAGE = 'Something went wrong when getting installment options using Indodana.';
   const CHECKOUT_ERROR_MESSAGE = 'Something went wrong when checkout using Indodana.';
-  const SETUP_SENTRY_ERROR_MESSAGE = 'Invalid Sentry configuration.';
 
   private $indodanaService;
 
@@ -141,24 +139,5 @@ class IndodanaCommon
   public function isValidAuthToken($authToken)
   {
     return $this->indodanaService->isValidAuthToken($authToken);
-  }
-
-  public static function getSentryDsn($pluginName, $indodanaSentry = null)
-  {
-    $usedIndodanaSentry = $indodanaSentry ?: new IndodanaSentry();
-
-    $namespace = '[Common-Checkout]';
-
-    $sentryDsn = IndodanaHelper::wrapIndodanaException(
-      function() use ($pluginName, $usedIndodanaSentry){
-        return $usedIndodanaSentry->getSentryDsn($pluginName);
-      },
-      function() {
-        throw new Exception(self::SETUP_SENTRY_ERROR_MESSAGE);
-      },
-      $namespace
-    );
-
-    return $sentryDsn;
   }
 }

@@ -2,8 +2,6 @@
 
 namespace Indodana\PayLater\Controller\Index;
 
-require_once( dirname(dirname(dirname(__FILE__))) . '/vendor/autoload.php');
-
 use Indodana\PayLater\Helper\Transaction;
 use Indodana\PayLater\Helper\Data;
 use IndodanaCommon\IndodanaInterface;
@@ -12,8 +10,12 @@ use IndodanaCommon\IndodanaConstant;
 use IndodanaCommon\IndodanaLogger;
 use IndodanaCommon\IndodanaHelper;
 use IndodanaCommon\MerchantResponse;
+use Magento\Framework\App\CsrfAwareActionInterface;
+use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\App\Request\InvalidRequestException;
+use Magento\Framework\App\RequestInterface;
 
-class Notify extends \Magento\Framework\App\Action\Action
+class Notify extends \Magento\Framework\App\Action\Action implements HttpPostActionInterface, CsrfAwareActionInterface
 {
   protected $_resultFactory;
   protected $_transaction;
@@ -23,9 +25,9 @@ class Notify extends \Magento\Framework\App\Action\Action
   protected $_orderFactory;
   protected $_coretransaction;
   protected $_order;
-  
+
   public function __construct (
-    \Magento\Framework\Controller\Result\JsonFactory $pageFactory,        
+    \Magento\Framework\Controller\Result\JsonFactory $pageFactory,
     \Magento\Framework\App\Action\Context $context,
     \Indodana\PayLater\Helper\Transaction $transaction,
     \Magento\Framework\App\Request\Http $request,
@@ -36,7 +38,7 @@ class Notify extends \Magento\Framework\App\Action\Action
     \Magento\Sales\Api\Data\OrderInterface $order,
     \Magento\Sales\Api\OrderRepositoryInterface $orderRepository
   )
-  {    
+  {
     $this->_resultFactory = $pageFactory;
     $this->_transaction = $transaction;
     $this->_request = $request;
@@ -45,50 +47,54 @@ class Notify extends \Magento\Framework\App\Action\Action
     $this->_orderFactory = $orderFactory;
     $this->_coretransaction=$coretransaction;
     $this->_order=$orderRepository;
-    
+
     return parent::__construct($context);
   }
 
+  public function createCsrfValidationException(RequestInterface $request): ?InvalidRequestException
+  {
+    return null;
+  }
+
+  public function validateForCsrf(RequestInterface $request): ?bool
+  {
+    return true;
+  }
+
   public function execute(){
-    $namespace = '[MagentoV2-Indodana\PayLater\Controller\Index\Notify\execute]';
     $result = $this->_resultFactory->create();
     $this->notifyAction();
-    
-    return ;
+
+    return $result;
   }
-    
+
   public function notifyAction(){
     $namespace = '[MagentoV2-Indodana\PayLater\Controller\Index\Notify\notifyAction]';
-    //Disallow any action for invalid request
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-
-      return;
-    }  
     // Log request headers
-    // -----    
-    $requestHeaders = IndodanaHelper::getRequestHeaders();  
+    // -----
+    $requestHeaders = IndodanaHelper::getRequestHeaders();
     IndodanaLogger::info(
       sprintf(
         '%s Request headers: %s',
         $namespace,
         json_encode($requestHeaders)
       )
-    );  
+    );
     // Check whether request authorization is valid
     // -----
-    $authToken = IndodanaHelper::getAuthToken($requestHeaders, $namespace);  
+    $authToken = IndodanaHelper::getAuthToken($requestHeaders, $namespace);
     $isValidAuthorization = $this->_transaction//Mage::helper('indodanapayment/transaction')
       ->getIndodanaCommon()
-      ->isValidAuthToken($authToken);  
+      ->isValidAuthToken($authToken);
     if (!$isValidAuthorization) {
-      MerchantResponse::printInvalidRequestAuthResponse($namespace);  
-      
+      MerchantResponse::printInvalidRequestAuthResponse($namespace);
+
       return;
     }
 
     // Log request body
     // -----
-    $requestBody = IndodanaHelper::getRequestBody();  
+    $requestBody = IndodanaHelper::getRequestBody();
     IndodanaLogger::info(
       sprintf(
         '%s Request body: %s',
@@ -100,38 +106,38 @@ class Notify extends \Magento\Framework\App\Action\Action
     // Check whether request body is valid
     // -----
     if (!isset($requestBody['transactionStatus']) || !isset($requestBody['merchantOrderId'])) {
-      MerchantResponse::printInvalidRequestBodyResponse($namespace);  
-      
+      MerchantResponse::printInvalidRequestBodyResponse($namespace);
+
       return;
-    }  
+    }
 
     $transactionStatus = $requestBody['transactionStatus'];
-    $orderId = $requestBody['merchantOrderId'];      
-    $order= $this->_order->get($orderid);  
-    
+    $orderId = $requestBody['merchantOrderId'];
+    $order= $this->_order->get($orderId);
+
     if (!$order) {
       MerchantResponse::printNotFoundOrderResponse(
         $orderId,
         $namespace
       );
-      
+
       return;
     }
 
     if (!in_array($transactionStatus, IndodanaConstant::getSuccessTransactionStatuses())) {
-      return MerchantResponse::printInvalidTransactionStatusResponse(
+      MerchantResponse::printInvalidTransactionStatusResponse(
         $transactionStatus,
         $orderId,
         $namespace
-      );  
+      );
+
+      return;
     }
 
     // Handle success order
     // -----
-    $this->handleSuccessOrder($order);  
-    MerchantResponse::printSuccessResponse($namespace);  
-    
-    return $result;
+    $this->handleSuccessOrder($order);
+    MerchantResponse::printSuccessResponse($namespace);
   }
 
   private function handleSuccessOrder($order) {
@@ -144,14 +150,13 @@ class Notify extends \Magento\Framework\App\Action\Action
       ->pay();
     $transactionSave = $this->_coretransaction->addObject($invoice)
       ->addObject($invoice->getOrder());
-    $transactionSave->save();  
+    $transactionSave->save();
     // Set order as success
     // -----
-    $order
-      ->addStatusToHistory(
-        $this->_helper->getDefaultOrderSuccessStatus(),
-        'Order on Indodana is successfully completed'
-      )
-      ->save();
+    $order->addCommentToStatusHistory(
+      'Order on Indodana is successfully completed',
+      $this->_helper->getDefaultOrderSuccessStatus()
+    );
+    $this->_order->save($order);
   }
 }
