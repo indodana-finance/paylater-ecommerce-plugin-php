@@ -2,9 +2,8 @@
 
 namespace IndodanaCommon;
 
-use Respect\Validation\Validator;
-use Indodana\RespectValidation\RespectValidationHelper;
 use IndodanaCommon\Exceptions\IndodanaCommonException;
+use IndodanaCommon\Validation\Validator;
 
 class Seller
 {
@@ -13,13 +12,11 @@ class Seller
 
   public function __construct($input = [])
   {
-    $validator = Validator::create()
-      ->key('url', Validator::stringType()->notEmpty());
+    $validator = Validator::create($input)
+      ->key('url', Validator::stringNotEmpty());
 
-    $validationResult = RespectValidationHelper::validate($validator, $input);
-
-    if (!$validationResult->isSuccess()) {
-      throw new IndodanaCommonException($validationResult->printErrorMessages());
+    if (!$validator->isSuccess()) {
+      throw new IndodanaCommonException($validator->printErrorMessages());
     }
 
     $this->id = md5($input['url']);

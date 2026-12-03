@@ -32,23 +32,25 @@ if (!defined('_PS_VERSION_')) {
   exit;
 }
 
-require_once(_PS_MODULE_DIR_ . 'indodana' . DIRECTORY_SEPARATOR . 'tools' . DIRECTORY_SEPARATOR . 'IndodanaTools.php');
+require_once _PS_MODULE_DIR_ . 'indodana' . DIRECTORY_SEPARATOR . 'tools' . DIRECTORY_SEPARATOR . 'IndodanaTools.php';
 
 class Indodana extends PaymentModule
 {
+  // Indodana PayLater transaction limits (IDR)
+  const MINIMUM_TOTAL_AMOUNT = 10000;
+  const MAXIMUM_TOTAL_AMOUNT = 25000000;
+
   public $moduleConfigs = [];
+  public $limited_currencies = [];
 
   public function __construct()
   {
     $this->name = 'indodana';
     $this->tab = 'payments_gateways';
-    $this->version = '1.0.0';
+    $this->version = '2.0.0';
     $this->author = 'Indodana';
     $this->need_instance = 0;
 
-    /**
-     * Set $this->bootstrap to true if your module is compliant with bootstrap (PrestaShop 1.6)
-     */
     $this->bootstrap = true;
 
     parent::__construct();
@@ -58,7 +60,8 @@ class Indodana extends PaymentModule
     $this->confirmUninstall = $this->l('Are you sure you want to uninstall this module?');
     $this->limited_countries = ['ID'];
     $this->limited_currencies = ['IDR'];
-    $this->ps_versions_compliancy = ['min' => '1.6', 'max' => _PS_VERSION_];
+    // PrestaShop 9 is the first version that runs on PHP 8.3, which indodana-paylater-sdk 3 needs
+    $this->ps_versions_compliancy = ['min' => '9.0.0', 'max' => _PS_VERSION_];
 
     $this->moduleConfigs = [
       'INDODANA_ENABLE_TRUE' => 1,
@@ -121,14 +124,7 @@ class Indodana extends PaymentModule
       }
     }
 
-    if (
-      !parent::install()
-      || !$this->registerHook('payment')
-      || !$this->registerHook('paymentReturn')
-      || !$this->registerHook('paymentOptions')
-      || !$this->registerHook('displayPayment')
-      || !$this->registerHook('displayPaymentReturn')
-    ) {
+    if (!parent::install() || !$this->registerHook('paymentOptions')) {
       return false;
     }
 
@@ -548,23 +544,6 @@ class Indodana extends PaymentModule
    * This method is used to render the payment button,
    * Take care if the button should be displayed or not.
    */
-  public function hookPayment($params)
-  {
-    $currencyId = $params['cart']->id_currency;
-    $currency = new Currency((int)$currencyId);
-
-    if (in_array($currency->iso_code, $this->limited_currencies) == false) {
-      return false;
-    }
-
-    $this->smarty->assign([
-      'module_dir', $this->_path,
-      'this_path_bw' => $this->_path,
-      'this_path_ssl' => Tools::getShopDomainSsl(true, true) . __PS_BASE_URI__ . 'modules/' . $this->name . '/'
-    ]);
-
-    return $this->display(__FILE__, 'payment.tpl');
-  }
 
   /**
    * Return payment options available for PS 1.7+
@@ -595,9 +574,22 @@ class Indodana extends PaymentModule
         'insuranceFeeAmount' => $indodanaTools->getInsuranceFeeAmount($cart)
       ]);
     } catch (Exception $e) {
-      // hide Indodana payment method when IndodanaCommon return exception
+      // Hide the Indodana payment method when IndodanaCommon throws
+      IndodanaCommon\IndodanaLogger::error(sprintf('[PrestashopV1-paymentOptions] %s', $e->getMessage()));
+
       return;
     }
+
+    // Format prices here: Tools::displayPrice() no longer exists in PrestaShop 9
+    $locale = $this->context->getCurrentLocale();
+    $currencyCode = (new Currency((int) $cart->id_currency))->iso_code;
+    foreach ($installmentOptions as &$installmentOption) {
+      $installmentOption['monthlyInstallmentFormatted'] = $locale->formatPrice(
+        (float) $installmentOption['monthlyInstallment'],
+        $currencyCode
+      );
+    }
+    unset($installmentOption);
 
     $formAction = $this->context->link->getModuleLink($this->name, 'validation', [], true);
     $this->smarty->assign([
@@ -605,7 +597,7 @@ class Indodana extends PaymentModule
       'description' => Configuration::get('INDODANA_DESCRIPTION'),
       'installmentOptions' => $installmentOptions,
       'displayName' => $this->displayName,
-      'totalAmount' => $totalAmount
+      'isAmountAllowed' => $totalAmount >= self::MINIMUM_TOTAL_AMOUNT && $totalAmount <= self::MAXIMUM_TOTAL_AMOUNT,
     ]);
     $paymentForm = $this->fetch('module:indodana/views/templates/hook/payment_form.tpl');
 
@@ -661,75 +653,7 @@ class Indodana extends PaymentModule
     return false;
   }
 
-  /**
-   * Displaying payment method for Prestashop 1.6
-   */
-  public function hookDisplayPayment($params)
-  {
-    $cart = $params['cart'];
-    $currencyId = $cart->id_currency;
-    $currency = new Currency((int)$currencyId);
 
-    if (in_array($currency->iso_code, $this->limited_currencies) == false || !$this->checkConfig()) {
-      return false;
-    }
-
-    try {
-      $indodanaTools = new IndodanaTools();
-      $totalAmount = $indodanaTools->getTotalAmount($cart);
-      $installmentOptions = $indodanaTools->getIndodanaCommon()->getInstallmentOptions([
-        'totalAmount' => $totalAmount,
-        'discountAmount' => $indodanaTools->getTotalDiscountAmount($cart),
-        'shippingAmount' => $indodanaTools->getTotalShippingAmount($cart),
-        'taxAmount' => $indodanaTools->getTotalTaxAmount($cart),
-        'products' => $indodanaTools->getProducts($cart),
-        'adminFeeAmount' => $indodanaTools->getAdminFeeAmount($cart),
-        'additionalFeeAmount' => $indodanaTools->getAdditionalFeeAmount($cart),
-        'insuranceFeeAmount' => $indodanaTools->getInsuranceFeeAmount($cart)
-      ]);
-    } catch (Exception $e) {
-      // hide Indodana payment method when IndodanaCommon return exception
-      return false;
-    }
-
-    $this->smarty->assign([
-      'module_dir', $this->_path,
-      'this_path_bw' => $this->_path,
-      'this_path_ssl' => Tools::getShopDomainSsl(true, true) . __PS_BASE_URI__ . 'modules/' . $this->name . '/',
-      'moduleName' => $this->name,
-      'displayName' => $this->displayName,
-      'indodanaLogo' => IndodanaCommon\IndodanaConstant::LOGO_URL,
-      'totalAmount' => $totalAmount
-    ]);
-
-    return $this->display(__FILE__, 'views/templates/hook/payment.tpl');
-  }
-
-  /**
-   * Displaying order confirmation page for Prestashop 1.6
-   */
-  public function hookDisplayPaymentReturn($params)
-  {
-    // Prestsahop 1.7 use default confirmation page
-    if (_PS_VERSION_ >= 1.7 || $this->active == false) {
-      return;
-    }
-
-    $order = $params['objOrder'];
-
-    if ($order->getCurrentOrderState()->id != Configuration::get('PS_OS_ERROR')) {
-      $this->smarty->assign('status', 'ok');
-    }
-
-    $this->smarty->assign([
-      'id_order' => $order->id,
-      'reference' => $order->reference,
-      'params' => $params,
-      'total' => Tools::displayPrice($params['total_to_pay'], $params['currencyObj'], false),
-    ]);
-
-    return $this->display(__FILE__, 'views/templates/hook/confirmation.tpl');
-  }
 
   /**
    * Enable/disable module
@@ -737,6 +661,7 @@ class Indodana extends PaymentModule
   private function checkToggleModuleState($value)
   {
     $old = (bool) Configuration::get('INDODANA_ENABLE_TRUE');
+    $value = (bool) $value;
     if ($old !== $value) {
       if ($value) {
         Module::enableByName($this->name);

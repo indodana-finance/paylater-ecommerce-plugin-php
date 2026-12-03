@@ -11,23 +11,19 @@ class IndodanaLogger
     $logDirConstant = 'INDODANA_LOG_DIR';
 
     if (!defined($logDirConstant)) {
-      throw new Exception("\"${logDirConstant}\" is not configured");
+      throw new Exception("\"{$logDirConstant}\" is not configured");
     }
   }
 
   private static function createLogMessage($message)
   {
-    if (($time = $_SERVER['REQUEST_TIME']) === '') {
-      $time = time();
-    }
-
-    if (($requestUri = $_SERVER['REQUEST_URI']) === '') {
-      $requestUri = 'REQUEST_URI_UNKNOWN';
-    }
+    // Common supports PHP 5.6, so no "??"
+    $time = !empty($_SERVER['REQUEST_TIME']) ? $_SERVER['REQUEST_TIME'] : time();
+    $requestUri = !empty($_SERVER['REQUEST_URI']) ? $_SERVER['REQUEST_URI'] : 'REQUEST_URI_UNKNOWN';
 
     $date = date("Y-m-d H:i:s", $time);
    
-    return "[INDODANA][${date}][${requestUri}]${message}" . PHP_EOL;
+    return "[INDODANA][{$date}][{$requestUri}]{$message}" . PHP_EOL;
   }
 
   private static function write($message, $filePath)

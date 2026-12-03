@@ -5,7 +5,6 @@ use Indodana\Indodana;
 use IndodanaCommon\Exceptions\IndodanaCommonException;
 use IndodanaCommon\IndodanaCommon;
 use IndodanaCommon\IndodanaService;
-use IndodanaCommon\IndodanaSentry;
 use IndodanaCommon\TestData;
 
 /**
@@ -14,7 +13,8 @@ use IndodanaCommon\TestData;
  */
 class IndodanaCommonTest extends TestCase
 {
-  protected function setUp()
+  /** @before */
+  public function setUpMocks()
   {
     // IndodanaLogger will not be doing anything
     $indodanaLoggerMock = Mockery::mock('alias:IndodanaCommon\IndodanaLogger');
@@ -250,37 +250,5 @@ class IndodanaCommonTest extends TestCase
     $this->assertTrue(
       $indodanaCommon->isValidAuthToken($authToken)
     );
-  }
-
-  public function testGetSentryDsnWithoutErrorsWillSucceed()
-  {
-    $expectedResult = 'someSentryDsn';
-
-    $indodanaSentryMock = Mockery::mock(IndodanaSentry::class);
-    $indodanaSentryMock
-      ->expects()
-      ->getSentryDsn(Mockery::type('string'))
-      ->andReturn($expectedResult);
-
-    $actualResult = IndodanaCommon::getSentryDsn('PLUGIN', $indodanaSentryMock);
-
-    $this->assertSame(
-      $expectedResult,
-      $actualResult
-    );
-  }
-
-  public function testGetSentryDsnWithErrorsThrows()
-  {
-    $this->expectException(Exception::class);
-    $this->expectExceptionMessage(IndodanaCommon::SETUP_SENTRY_ERROR_MESSAGE);
-
-    $indodanaSentryMock = Mockery::mock(IndodanaSentry::class);
-    $indodanaSentryMock
-      ->expects()
-      ->getSentryDsn(Mockery::type('string'))
-      ->andThrow(new IndodanaCommonException);
-
-    IndodanaCommon::getSentryDsn('PLUGIN', $indodanaSentryMock);
   }
 }

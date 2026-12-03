@@ -1,0 +1,74 @@
+# Local WordPress + WooCommerce dev shop. Use the make targets in the repository root instead of calling this directly:
+#   make woocommercev11-shop-install / woocommercev11-serve / woocommercev11-stop
+name: indodana-woocommercev11
+
+x-wordpress-env: &wordpress-env
+  WORDPRESS_DB_HOST: db
+  WORDPRESS_DB_NAME: wordpress
+  WORDPRESS_DB_USER: wordpress
+  WORDPRESS_DB_PASSWORD: wordpress
+
+services:
+  web:
+    # Official image: Apache + PHP 8.3. Copies WordPress into the empty ../upload on first start.
+    image: wordpress:${WP_IMAGE_TAG:-7.0-php8.3-apache}
+    environment:
+      <<: *wordpress-env
+      # The shop is served over https by the tunnel, which forwards plain http to this container
+      WORDPRESS_CONFIG_EXTRA: |
+        if (isset($$_SERVER['HTTP_X_FORWARDED_PROTO']) && $$_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') { $$_SERVER['HTTPS'] = 'on'; }
+        define('WP_DEBUG_LOG', true);
+        define('WP_DEBUG_DISPLAY', false);
+    ports:
+      - "127.0.0.1:6211:80"
+    volumes:
+      - ../upload:/var/www/html
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # WP-CLI, run on demand through `docker compose run` (not started by `up`)
+  wpcli:
+    image: wordpress:cli-php8.3
+    profiles: ["cli"]
+    user: "33:33"
+    environment:
+      <<: *wordpress-env
+      WP_CLI_CACHE_DIR: /tmp/wp-cli-cache
+    volumes:
+      - ../upload:/var/www/html
+      - ./seed-shop.php:/opt/indodana-dev/seed-shop.php:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Public https URL for the shop (Indodana only accepts https callback/redirect URLs).
+  # Cloudflare quick tunnel: no account needed, random *.trycloudflare.com host per tunnel start.
+  # set-base-url reads the host from the metrics endpoint and points WordPress at it.
+  tunnel:
+    image: cloudflare/cloudflared:2026.11.2
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:20243 --url http://web:80
+    ports:
+      - "127.0.0.1:20243:20243"
+    depends_on:
+      - web
+
+  db:
+    image: mariadb:${MARIADB_VERSION:-11.4}
+    environment:
+      MARIADB_ROOT_PASSWORD: wordpress
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: wordpress
+    ports:
+      - "127.0.0.1:33211:3306"
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  db-data:

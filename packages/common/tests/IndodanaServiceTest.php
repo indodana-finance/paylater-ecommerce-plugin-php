@@ -13,7 +13,12 @@ use IndodanaCommon\TestData;
  */
 class IndodanaServiceTest extends TestCase
 {
-  protected function setUp()
+  protected $indodanaMock;
+  protected $seller;
+  protected $authUtilMock;
+
+  /** @before */
+  public function setUpMocks()
   {
     // IndodanaLogger will not be doing anything
     $indodanaLoggerMock = Mockery::mock('alias:IndodanaCommon\IndodanaLogger');
@@ -131,7 +136,7 @@ class IndodanaServiceTest extends TestCase
     );
 
     $this->assertFalse(
-      $indodanaService->isValidAuthToken("Bearer ${credentials}")
+      $indodanaService->isValidAuthToken("Bearer {$credentials}")
     );
   }
 }

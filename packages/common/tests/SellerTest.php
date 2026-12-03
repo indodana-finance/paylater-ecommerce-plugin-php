@@ -21,7 +21,7 @@ class SellerTest extends TestCase
       'url' => 'www.example.com'
     ]);
 
-    $this->assertInternalType('string', $seller->getId());
+    $this->assertTrue(is_string($seller->getId()));
 
     $payload = $seller->getPayload();
 

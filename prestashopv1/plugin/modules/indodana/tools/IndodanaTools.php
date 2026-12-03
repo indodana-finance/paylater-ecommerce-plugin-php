@@ -3,7 +3,7 @@
 // ignore vscode's phpcs extension missing namespace error
 // phpcs:disable PSR1.Classes.ClassDeclaration.MissingNamespace
 
-require_once(_PS_MODULE_DIR_ . 'indodana' . DIRECTORY_SEPARATOR . 'autoload.php');
+require_once _PS_MODULE_DIR_ . 'indodana' . DIRECTORY_SEPARATOR . 'autoload.php';
 
 class IndodanaTools extends Tools implements IndodanaCommon\IndodanaInterface
 {
@@ -41,16 +41,7 @@ class IndodanaTools extends Tools implements IndodanaCommon\IndodanaInterface
     $discount = 0;
     $products = $order->getProducts();
     foreach ($products as $product) {
-      // for prestashop v1.7
-      if (_PS_VERSION_ >= 1.7) {
-        $discount += $product['reduction'] * $product['quantity'];
-      } else {
-        // for prestashop v1.6, prestashop v1.6 doesn't provide product price 'reduction'
-        // we need to calculate 'reduction' manually
-        $discountProduct = $product['price_without_reduction'] - $product['price_with_reduction'];
-        $discountProduct = $this->convertPrecisionNumber($discountProduct);
-        $discount += $discountProduct * $product['quantity'];
-      }
+      $discount += (float) $product['reduction'] * $product['quantity'];
     }
 
     return $this->convertPrecisionNumber($discount);
@@ -82,7 +73,10 @@ class IndodanaTools extends Tools implements IndodanaCommon\IndodanaInterface
       $image = Image::getCover($product['id_product']);
       $link = new Link();
       $productLink = $link->getProductLink($product);
-      $imageLink = $link->getImageLink($product['link_rewrite'], $image['id_image']);
+      // A product without images has no cover
+      $imageLink = !empty($image['id_image'])
+        ? $link->getImageLink($product['link_rewrite'], $image['id_image'])
+        : '';
 
       $items[] = [
         'id' => $product['reference'],

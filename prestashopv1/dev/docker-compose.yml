@@ -1,0 +1,60 @@
+# Local PrestaShop 9 dev shop. Use the make targets in the repository root instead of calling this directly:
+#   make prestashopv1-shop-install / prestashopv1-serve / prestashopv1-stop
+name: indodana-prestashopv1
+
+services:
+  web:
+    # Official image: Apache + PHP. Installs PrestaShop into the empty ../upload on first start.
+    image: prestashop/prestashop:${PS_IMAGE_TAG:-9.2.1-8.3}
+    environment:
+      DB_SERVER: db
+      DB_NAME: prestashop
+      DB_USER: prestashop
+      DB_PASSWD: prestashop
+      PS_INSTALL_AUTO: "1"
+      PS_DOMAIN: localhost:6401
+      PS_COUNTRY: ID
+      PS_LANGUAGE: en
+      PS_FOLDER_ADMIN: admin-dev
+      PS_DEV_MODE: "1"
+      ADMIN_MAIL: ${ADMIN_MAIL:-admin@example.com}
+      # Only used by the first install; install-prestashop passes a random one
+      ADMIN_PASSWD: ${ADMIN_PASSWD:-}
+    ports:
+      - "127.0.0.1:6401:80"
+    volumes:
+      - ../upload:/var/www/html
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Public https URL for the shop (Indodana only accepts https callback/redirect URLs).
+  # Cloudflare quick tunnel: no account needed, random *.trycloudflare.com host per tunnel start.
+  # set-base-url reads the host from the metrics endpoint and points PrestaShop at it.
+  tunnel:
+    image: cloudflare/cloudflared:2026.11.2
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:20242 --url http://web:80
+    ports:
+      - "127.0.0.1:20242:20242"
+    depends_on:
+      - web
+
+  db:
+    image: mariadb:${MARIADB_VERSION:-11.4}
+    environment:
+      MARIADB_ROOT_PASSWORD: prestashop
+      MARIADB_DATABASE: prestashop
+      MARIADB_USER: prestashop
+      MARIADB_PASSWORD: prestashop
+    ports:
+      - "127.0.0.1:33063:3306"
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  db-data:
