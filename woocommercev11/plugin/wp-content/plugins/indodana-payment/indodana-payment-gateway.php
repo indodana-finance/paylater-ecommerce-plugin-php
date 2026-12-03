@@ -2,7 +2,6 @@
 
 require_once INDODANA_PLUGIN_ROOT_DIR . 'autoload.php';
 
-use Respect\Validation\Validator;
 use IndodanaCommon\IndodanaConstant;
 use IndodanaCommon\IndodanaInterface;
 use IndodanaCommon\IndodanaHelper;
@@ -589,14 +588,23 @@ class WC_Indodana_Gateway extends WC_Payment_Gateway implements IndodanaInterfac
    * Every request with `wc-api=WC_INDODANA_Gateway` will go through this function.
    */
   public function indodana_callback() {
+    $request_method = isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : '';
+
     // Approve notification url
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if ($request_method === 'POST') {
       $this->handle_notify_action();
 
       exit();
     }
 
-    if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    if ($request_method !== 'GET') {
+      status_header(405);
+      header('Allow: GET, POST');
+
+      exit();
+    }
+
+    if ($request_method === 'GET') {
       if (!isset($_GET['method']) || !isset($_GET['order_id'])) {
         return;
       }
@@ -707,7 +715,14 @@ class WC_Indodana_Gateway extends WC_Payment_Gateway implements IndodanaInterfac
     // -----
     $auth_token = IndodanaHelper::getAuthToken($request_headers, $namespace);
 
-    $is_valid_authorization = $this->get_indodana_common()->isValidAuthToken($auth_token);
+    try {
+      $is_valid_authorization = $this->get_indodana_common()->isValidAuthToken($auth_token);
+    } catch (\Throwable $exception) {
+      // E.g. the API key and secret are not configured yet: answer with a rejection, not a fatal error
+      IndodanaLogger::error(sprintf('%s Unable to validate the request authorization: %s', $namespace, $exception->getMessage()));
+
+      $is_valid_authorization = false;
+    }
 
     if (!$is_valid_authorization) {
       MerchantResponse::printInvalidRequestAuthResponse($namespace);
@@ -729,13 +744,18 @@ class WC_Indodana_Gateway extends WC_Payment_Gateway implements IndodanaInterfac
 
     // Check whether request body is valid
     // -----
-    if (!isset($request_body['transactionStatus']) || !isset($request_body['merchantOrderId'])) {
+    if (
+      !is_array($request_body)
+      || !isset($request_body['transactionStatus'], $request_body['merchantOrderId'])
+      || !is_scalar($request_body['transactionStatus'])
+      || !is_scalar($request_body['merchantOrderId'])
+    ) {
       MerchantResponse::printInvalidRequestBodyResponse($namespace);
 
       return;
     }
 
-    $transaction_status = $request_body['transactionStatus'];
+    $transaction_status = (string) $request_body['transactionStatus'];
     $order_id = absint($request_body['merchantOrderId']);
 
     $order = wc_get_order($order_id);
@@ -749,7 +769,7 @@ class WC_Indodana_Gateway extends WC_Payment_Gateway implements IndodanaInterfac
       return;
     }
 
-    if (!in_array($transaction_status, IndodanaConstant::getSuccessTransactionStatuses())) {
+    if (!in_array($transaction_status, IndodanaConstant::getSuccessTransactionStatuses(), true)) {
       MerchantResponse::printInvalidTransactionStatusResponse(
         $transaction_status,
         $order_id,
@@ -764,6 +784,24 @@ class WC_Indodana_Gateway extends WC_Payment_Gateway implements IndodanaInterfac
     // Indodana may retry the notification, don't process an already paid order twice
     if ($order->is_paid()) {
       MerchantResponse::printSuccessResponse($namespace);
+
+      return;
+    }
+
+    // Only an order still awaiting payment can be paid; never revive a cancelled or failed one
+    $pending_status = str_replace('wc-', '', $this->get_option('default_order_pending_status'));
+
+    if (!$order->has_status($pending_status)) {
+      $message = sprintf(
+        'Order is not awaiting payment for merchant order id: %s (status: %s)',
+        $order_id,
+        $order->get_status()
+      );
+
+      IndodanaLogger::info(sprintf('%s %s', $namespace, $message));
+
+      header('Content-type: application/json');
+      echo json_encode([ 'status' => 'REJECTED', 'message' => $message ]);
 
       return;
     }

@@ -1,16 +1,50 @@
 #!/bin/sh
-
+# Builds the WooCommerce plugin into .build/woocommercev11/plugin/wp-content/plugins/indodana-payment,
+# with its own vendor/ (library/Indodana/Payment/vendor). Zip that indodana-payment/ folder
+# (indodana-payment/ at the zip root) to upload it in WordPress (Plugins > Add New > Upload Plugin);
+# release.yml does this.
+#
+# Set WOOCOMMERCEV11_VERSION (e.g. 2.0.0) to check that it matches the plugin's "Version:" header;
+# release.yml does this so a tag cannot ship a plugin with another version.
+#
+# Unlike the shared build_plugin, this skips woocommercev11/dev and woocommercev11/upload (local shop
+# tooling), so builds stay fast and never ship local files.
 set -e
 
-. ./build
+GREEN='\033[0;32m'
+NC='\033[0m'
+PLUGIN_SRC=woocommercev11/plugin/wp-content/plugins/indodana-payment
+BUILD_DIR=.build/woocommercev11
+PLUGIN_DIR=$BUILD_DIR/plugin/wp-content/plugins/indodana-payment
 
-build_plugin "woocommercev11" "wp-content/plugins/indodana-payment/library/Indodana/Payment"
+if [ ! -f woocommercev11/vendor/autoload.php ]; then
+  echo "woocommercev11/vendor is missing. Run: make woocommercev11-install-dependencies" >&2
+  exit 1
+fi
 
-# Release(WooCommerce): move contents of indodana-payment
-# directly under plugin dir before zipped
-TARGET_DIR=".build/woocommercev11"
-rm -rf "$TARGET_DIR/temp"
-mkdir -p "$TARGET_DIR/temp"
-cp -Lr "$TARGET_DIR"/plugin/wp-content/plugins/indodana-payment/* "$TARGET_DIR/temp"
-rm -rf "$TARGET_DIR/plugin"
-mv "$TARGET_DIR/temp" "$TARGET_DIR/plugin"
+plugin_version=$(sed -n 's/^ \* Version: *\([^ ]*\) *$/\1/p' "$PLUGIN_SRC/indodana-payment.php")
+if [ -z "$plugin_version" ]; then
+  echo "Could not read the plugin version from $PLUGIN_SRC/indodana-payment.php" >&2
+  exit 1
+fi
+if [ -n "$WOOCOMMERCEV11_VERSION" ] && [ "$WOOCOMMERCEV11_VERSION" != "$plugin_version" ]; then
+  echo "WOOCOMMERCEV11_VERSION ${WOOCOMMERCEV11_VERSION} does not match the plugin version ${plugin_version}." >&2
+  echo "Update \"Version:\" in indodana-payment.php." >&2
+  exit 1
+fi
+
+echo "${GREEN}[BUILD]${NC} Cleaning old files..."
+rm -rf "$BUILD_DIR"
+mkdir -p "$BUILD_DIR/plugin/wp-content/plugins"
+
+echo "${GREEN}[BUILD]${NC} Building plugin ${plugin_version} in ${PLUGIN_DIR}..."
+cp -Lr "$PLUGIN_SRC" "$PLUGIN_DIR"
+cp -Lr woocommercev11/vendor "$PLUGIN_DIR/library/Indodana/Payment/vendor"
+
+# packages/common is a symlink, so a local copy may carry its own dev vendor/ and tests/.
+# They are not autoloaded and must not ship.
+COMMON_DIR="$PLUGIN_DIR/library/Indodana/Payment/vendor/indodana/indodana-paylater-ecommerce-common"
+rm -rf "$COMMON_DIR/vendor"
+rm -rf "$COMMON_DIR/tests"
+rm -rf "$COMMON_DIR/.coverage"
+rm -f "$COMMON_DIR/.phpunit.result.cache"

@@ -20,12 +20,22 @@
       "type": "path",
       "url": "../packages/common",
       "options": {
-        "symlink": true
+        "symlink": true,
+        "versions": {
+          "indodana/indodana-paylater-ecommerce-common": "dev-master"
+        }
       }
     }
   ],
   "require": {
-    "php": ">=7.4",
+    "php": "^8.3",
+    "indodana/indodana-paylater-sdk": "^3.0",
     "indodana/indodana-paylater-ecommerce-common": "@dev"
+  },
+  "config": {
+    "prepend-autoloader": false,
+    "platform": {
+      "php": "8.3.0"
+    }
   }
 }

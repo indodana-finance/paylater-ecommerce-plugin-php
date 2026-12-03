@@ -38,6 +38,8 @@ vendor/
 /woocommerce/upload/
 /woocommercev4/upload/
 /woocommercev5/upload/
+/woocommercev11/upload/
+/woocommercev11/dev/.state/
 
 # INDODANA COMMON
 /packages/common/.coverage/

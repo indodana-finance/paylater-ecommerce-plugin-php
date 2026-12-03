@@ -112,13 +112,21 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/WoocommerceV11-')
         run: |
           PACKAGE_VERSION=${{ steps.packageVersion.outputs.tag }}
+          # The version goes into the file name and must match the plugin version (build-woocommercev11 checks)
+          if ! echo "$PACKAGE_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::Tag version '$PACKAGE_VERSION' is not a version such as 2.0.0"
+            exit 1
+          fi
           echo 'extensions=curl, json, mbstring, xdebug' >> $GITHUB_ENV
           echo "release-name=woocommerce_v11-${PACKAGE_VERSION//\./_}" >> $GITHUB_ENV
-          echo 'php-versions=8.2' >> $GITHUB_ENV
-          echo 'key=cache-woocommercev11-v1' >> $GITHUB_ENV
+          echo 'php-versions=8.3' >> $GITHUB_ENV
+          echo 'key=cache-woocommercev11-v2' >> $GITHUB_ENV
           echo 'source-directory=woocommercev11' >> $GITHUB_ENV
           echo 'target-directory=.build/woocommercev11' >> $GITHUB_ENV
-          echo 'build-command=make woocommercev11-build' >> $GITHUB_ENV
+          echo "build-command=WOOCOMMERCEV11_VERSION=${PACKAGE_VERSION} make woocommercev11-build" >> $GITHUB_ENV
+          # WordPress installs a zip with the plugin folder (indodana-payment/) at its root
+          echo 'zip-source-directory=.build/woocommercev11/plugin/wp-content/plugins' >> $GITHUB_ENV
+          echo 'zip-content=indodana-payment' >> $GITHUB_ENV
 
       - name: Prepare release for MagentoV1
         if: startsWith(github.ref, 'refs/tags/MagentoV1-')

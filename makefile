@@ -128,8 +128,12 @@ woocommercev5-serve: woocommercev5-build
 
 # Woocommerce V11
 # ----------------------------------
-woocommercev11_build_dir=.build/woocommercev11/upload
+# The local shop runs in Docker (woocommercev11/dev), see "Local Development" in woocommercev11/README.md
 woocommercev11_dir = ./woocommercev11
+woocommercev11_shop_dir = ./woocommercev11/upload
+woocommercev11_state_dir = ./woocommercev11/dev/.state
+woocommercev11_compose = HOST_UID=$$(id -u) HOST_GID=$$(id -g) docker compose -f $(woocommercev11_dir)/dev/docker-compose.yml
+woocommercev11_wp = $(woocommercev11_compose) run --rm -T wpcli wp
 
 woocommercev11-install-dependencies:
 	cd ./woocommercev11/ && composer install
@@ -137,8 +141,59 @@ woocommercev11-install-dependencies:
 woocommercev11-build:
 	./build-woocommercev11
 
-woocommercev11-serve: woocommercev11-build
-	php8.2 -S localhost:6211 -t $(woocommercev11_build_dir)
+# One-time: install a WordPress + WooCommerce dev shop into woocommercev11/upload, then deploy the plugin into it
+woocommercev11-shop-install: woocommercev11-install-dependencies
+	$(woocommercev11_dir)/dev/install-wordpress
+	$(MAKE) woocommercev11-serve
+
+# Build the plugin and copy it into the local shop
+woocommercev11-deploy: woocommercev11-up woocommercev11-build
+	mkdir -p $(woocommercev11_shop_dir)/wp-content/plugins/indodana-payment
+	rsync -a --delete .build/woocommercev11/plugin/wp-content/plugins/indodana-payment/ $(woocommercev11_shop_dir)/wp-content/plugins/indodana-payment/
+	$(woocommercev11_wp) plugin activate indodana-payment
+
+woocommercev11-serve: woocommercev11-up
+	$(MAKE) woocommercev11-deploy
+	$(MAKE) woocommercev11-seed
+	@$(MAKE) -s woocommercev11-urls
+
+# Make sure the shop sells in IDR to Indonesia with a test product, and Indodana PayLater is configured
+# for the sandbox. Safe to re-run; woocommercev11-serve runs it every time.
+# Pass sandbox keys once to store them: make woocommercev11-seed INDODANA_API_KEY=... INDODANA_API_SECRET=...
+woocommercev11-seed: woocommercev11-up
+	$(woocommercev11_compose) run --rm -T -e INDODANA_API_KEY="$(INDODANA_API_KEY)" -e INDODANA_API_SECRET="$(INDODANA_API_SECRET)" wpcli wp eval-file /opt/indodana-dev/seed-shop.php
+
+# Start the shop containers and public tunnel if they are not running (no-op when they are),
+# and point WordPress at the tunnel's https URL (Indodana only accepts https URLs)
+woocommercev11-up: woocommercev11-check-shop
+	$(woocommercev11_compose) up -d --wait db
+	$(woocommercev11_compose) up -d web tunnel
+	$(woocommercev11_dir)/dev/set-base-url
+
+# Print the shop's current public URLs
+woocommercev11-urls: woocommercev11-check-shop
+	@url=$$(cat $(woocommercev11_state_dir)/dev-base-url.txt); \
+	echo ""; \
+	echo "Shop (public, via Cloudflare tunnel): $${url}"; \
+	echo "Test product: $${url}?product=indodana-test-product"; \
+	echo "Admin: $${url}wp-admin (user admin, password in $(woocommercev11_state_dir)/dev-admin-password.txt)"; \
+	echo "The tunnel URL changes when the tunnel restarts. Run make woocommercev11-stop when done testing."
+
+woocommercev11-stop:
+	$(woocommercev11_compose) stop
+
+# Run any WP-CLI command in the shop, e.g. make woocommercev11-wp CMD="plugin list"
+woocommercev11-wp: woocommercev11-up
+	$(woocommercev11_wp) $(CMD)
+
+woocommercev11-log-tail:
+	tail -F $(woocommercev11_shop_dir)/wp-content/uploads/indodana-logs/info.log
+
+woocommercev11-check-shop:
+	@if [ ! -f $(woocommercev11_shop_dir)/wp-config.php ]; then \
+		echo "No WooCommerce shop installed in $(woocommercev11_shop_dir). Run: make woocommercev11-shop-install"; \
+		exit 1; \
+	fi
 
 
 

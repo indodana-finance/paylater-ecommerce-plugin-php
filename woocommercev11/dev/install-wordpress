@@ -1,0 +1,60 @@
+#!/bin/sh
+# Installs a local WordPress + WooCommerce dev shop into woocommercev11/upload using Docker.
+# Run it through `make woocommercev11-shop-install` from the repository root.
+# Safe to re-run: an installed shop is left as it is.
+set -e
+
+cd "$(dirname "$0")"
+
+step() { printf '\n\033[0;32m[WOOCOMMERCE]\033[0m %s\n' "$1"; }
+
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker is not running. Start Docker Desktop and try again."
+  exit 1
+fi
+
+WC_VERSION=${WC_VERSION:-11.2.0}
+export HOST_UID=$(id -u) HOST_GID=$(id -g)
+wp() { docker compose run --rm -T wpcli wp "$@"; }
+
+mkdir -p ../upload .state
+
+step "Starting MariaDB and WordPress; the first start copies WordPress into woocommercev11/upload"
+docker compose up -d --wait db
+docker compose up -d web
+
+i=0
+until [ -f ../upload/wp-config.php ]; do
+  i=$((i + 1))
+  if [ $i -gt 60 ]; then
+    echo "WordPress files were not created. Log:"
+    docker compose logs --tail 40 web
+    exit 1
+  fi
+  sleep 2
+done
+
+if ! wp core is-installed >/dev/null 2>&1; then
+  # The shop is reachable through a public tunnel, so no fixed default password.
+  # Without ADMIN_PASSWORD a random one is generated and saved to woocommercev11/dev/.state/dev-admin-password.txt
+  # (saved before the install starts, so it is not lost if a later step fails).
+  ADMIN_PASSWD=${ADMIN_PASSWORD:-Dev$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')7}
+  printf '%s\n' "$ADMIN_PASSWD" > .state/dev-admin-password.txt
+  chmod 600 .state/dev-admin-password.txt
+
+  step "Installing WordPress"
+  wp core install --url=http://localhost:6211 --title="Indodana Dev Shop" \
+    --admin_user=admin --admin_password="$ADMIN_PASSWD" --admin_email=admin@example.com --skip-email
+  wp rewrite structure '/%postname%/' --hard
+else
+  step "WordPress already installed in woocommercev11/upload, skipping"
+fi
+
+if ! wp plugin is-installed woocommerce >/dev/null 2>&1; then
+  step "Installing WooCommerce ${WC_VERSION}"
+  wp plugin install woocommerce --version="$WC_VERSION" --activate
+else
+  step "WooCommerce already installed, skipping"
+fi
+
+step "Shop ready. Admin login: admin, password in woocommercev11/dev/.state/dev-admin-password.txt"
