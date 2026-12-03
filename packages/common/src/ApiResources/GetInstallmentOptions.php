@@ -9,7 +9,7 @@ class GetInstallmentOptions
 {
   private $payload;
 
-  public function __construct(array $input = [], Seller $seller)
+  public function __construct(array $input, Seller $seller)
   {
     $order = new Order($input, $seller);
 

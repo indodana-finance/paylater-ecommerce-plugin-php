@@ -1,0 +1,41 @@
+#!/bin/sh
+# Points the local Magento shop at the current Cloudflare tunnel URL (https://*.trycloudflare.com).
+# The tunnel host changes whenever the tunnel container restarts, so magentov2-up runs this every time.
+set -e
+
+cd "$(dirname "$0")"
+
+export HOST_UID="$(id -u)"
+export HOST_GID="$(id -g)"
+
+magento() { docker compose exec -T php php bin/magento "$@"; }
+
+host=""
+i=0
+while [ $i -lt 30 ]; do
+  host=$(curl -fs http://127.0.0.1:20241/quicktunnel 2>/dev/null | sed -n 's/.*"hostname":"\([^"]*\)".*/\1/p')
+  [ -n "$host" ] && break
+  i=$((i + 1))
+  sleep 2
+done
+
+if [ -z "$host" ]; then
+  echo "Could not get the tunnel URL. Tunnel log:"
+  docker compose logs --tail 20 tunnel
+  exit 1
+fi
+
+url="https://${host}/"
+current=$(magento config:show web/secure/base_url 2>/dev/null || true)
+
+if [ "$current" != "$url" ]; then
+  echo "Switching shop base URL to ${url}"
+  magento config:set web/unsecure/base_url "$url"
+  magento config:set web/secure/base_url "$url"
+  magento config:set web/secure/use_in_frontend 1
+  magento config:set web/secure/use_in_adminhtml 1
+  magento cache:flush >/dev/null
+fi
+
+# Remember it for other make targets and for people looking for the URL
+echo "$url" > ../upload/var/dev-base-url.txt

@@ -3,11 +3,11 @@
  * Copyright © 2016 Magento. All rights reserved.
  * See COPYING.txt for license details.
  */
-namespace Indodana\Paylater\Gateway\Request;
+namespace Indodana\PayLater\Gateway\Request;
 
 use Magento\Payment\Gateway\Data\PaymentDataObjectInterface;
 use Magento\Payment\Gateway\Request\BuilderInterface;
-use Indodana\Paylater\Gateway\Http\Client\ClientMock;
+use Indodana\PayLater\Gateway\Http\Client\ClientMock;
 
 class MockDataRequest implements BuilderInterface
 {

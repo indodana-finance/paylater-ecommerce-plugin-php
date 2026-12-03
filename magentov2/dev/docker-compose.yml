@@ -1,0 +1,69 @@
+# Local Magento 2 dev shop. Use the make targets in the repository root instead of calling this directly:
+#   make magentov2-magento-install / magentov2-serve / magentov2-stop
+name: indodana-magentov2
+
+services:
+  php:
+    build:
+      context: .
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.3}
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    ports:
+      - "127.0.0.1:6302:6302"
+    volumes:
+      - ../upload:/var/www/html
+      - ./:/opt/indodana-dev:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+
+  # Public https URL for the shop (Indodana only accepts https callback/redirect URLs).
+  # Cloudflare quick tunnel: no account needed, random *.trycloudflare.com host per tunnel start.
+  # set-base-url reads the host from the metrics endpoint and points Magento at it.
+  tunnel:
+    image: cloudflare/cloudflared:2026.11.2
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:20241 --url http://php:6302
+    ports:
+      - "127.0.0.1:20241:20241"
+    depends_on:
+      - php
+
+  db:
+    # Magento 2.4.8 supports MariaDB 11.4; use MARIADB_VERSION=10.6 for Magento 2.4.7
+    image: mariadb:${MARIADB_VERSION:-11.4}
+    environment:
+      MARIADB_ROOT_PASSWORD: magento
+      MARIADB_DATABASE: magento
+      MARIADB_USER: magento
+      MARIADB_PASSWORD: magento
+    ports:
+      - "127.0.0.1:33062:3306"
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  opensearch:
+    image: opensearchproject/opensearch:${OPENSEARCH_VERSION:-2.19.1}
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+volumes:
+  db-data:
+  opensearch-data:

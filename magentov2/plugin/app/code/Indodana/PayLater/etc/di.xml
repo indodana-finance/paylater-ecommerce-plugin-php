@@ -143,10 +143,4 @@
         </arguments>
     </type>
 
-    <preference for="Indodana\PayLater\Api\HelloInterface"
-                type="Indodana\PayLater\Model\Api\Hello" />
-
-    <preference for="Indodana\PayLater\Api\CustomOrderInterface"
-                type="Indodana\PayLater\Model\Api\CustomOrder" />
-
 </config>

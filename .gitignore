@@ -28,6 +28,7 @@ vendor/
 
 # MERCHANT PLUGIN
 /magento1/upload/
+/magentov2/upload/
 /opencartv1/upload/
 /opencartv2/upload/
 /opencartv2.3/upload/

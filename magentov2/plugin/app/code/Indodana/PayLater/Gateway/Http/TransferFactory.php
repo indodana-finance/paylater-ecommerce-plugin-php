@@ -3,12 +3,12 @@
  * Copyright © 2016 Magento. All rights reserved.
  * See COPYING.txt for license details.
  */
-namespace Indodana\Paylater\Gateway\Http;
+namespace Indodana\PayLater\Gateway\Http;
 
 use Magento\Payment\Gateway\Http\TransferBuilder;
 use Magento\Payment\Gateway\Http\TransferFactoryInterface;
 use Magento\Payment\Gateway\Http\TransferInterface;
-use Indodana\Paylater\Gateway\Request\MockDataRequest;
+use Indodana\PayLater\Gateway\Request\MockDataRequest;
 
 class TransferFactory implements TransferFactoryInterface
 {

@@ -25,7 +25,8 @@ class OrderTest extends TestCase
 
   protected $sellerMock;
 
-  protected function setUp()
+  /** @before */
+  public function setUpMocks()
   {
     $this->sellerMock = Mockery::mock(Seller::class);
     $this->sellerMock
