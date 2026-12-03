@@ -17,15 +17,9 @@ class IndodanaLogger
 
   private static function createLogMessage($message)
   {
-    $time = time();
-    if (!empty($_SERVER['REQUEST_TIME'])) {
-      $time = $_SERVER['REQUEST_TIME'];
-    }
-
-    $requestUri = 'REQUEST_URI_UNKNOWN';
-    if (!empty($_SERVER['REQUEST_URI'])) {
-      $requestUri = $_SERVER['REQUEST_URI'];
-    }
+    // Common supports PHP 5.6, so no "??"
+    $time = !empty($_SERVER['REQUEST_TIME']) ? $_SERVER['REQUEST_TIME'] : time();
+    $requestUri = !empty($_SERVER['REQUEST_URI']) ? $_SERVER['REQUEST_URI'] : 'REQUEST_URI_UNKNOWN';
 
     $date = date("Y-m-d H:i:s", $time);
    

@@ -4,15 +4,15 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e11e15b47ce7fafc8b17a3c1a0393301",
+    "content-hash": "88c1deab46ad6b62a4c4c93968f8f8a7",
     "packages": [
         {
             "name": "indodana/indodana-paylater-ecommerce-common",
-            "version": "dev-T159855_magento2_sdk3_php83_support",
+            "version": "dev-master",
             "dist": {
                 "type": "path",
                 "url": "../packages/common",
-                "reference": "962899d4ba7f51bc51c3bbc51994da03b34d3e98"
+                "reference": "7b69bb172ef8d3df2877db9c6e63c31f3d305aa0"
             },
             "require": {
                 "indodana/indodana-paylater-sdk": "2.0.0 || ^3.0"

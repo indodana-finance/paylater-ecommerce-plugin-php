@@ -21,7 +21,7 @@ class Validator
   {
     if (!array_key_exists($name, $this->input)) {
       if ($required) {
-        $this->errors[$name] = str_replace('{{name}}', $name, '{{name}} must be present');
+        $this->errors[$name] = "{$name} must be present";
       }
 
       return $this;
@@ -89,10 +89,14 @@ class Validator
     ];
   }
 
+  /**
+   * A host name with at least two labels, e.g. "shop.example.com".
+   * Rejects a scheme, port, path, IP address, "localhost" and other single-label hosts.
+   */
   public static function domain()
   {
     return [
-      'message' => '{{name}} must not be empty and valid URL',
+      'message' => '{{name}} must be a domain name without http:// or https://, e.g. shop.example.com',
       'check' => function ($value) {
         return is_string($value)
           && preg_match(

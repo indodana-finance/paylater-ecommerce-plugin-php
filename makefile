@@ -193,6 +193,8 @@ magentov2-seed: magentov2-up
 	$(magentov2_bin_magento) indexer:reindex
 	$(magentov2_bin_magento) config:set payment/indodanapayment/active 1
 	$(magentov2_bin_magento) config:set payment/indodanapayment/environment SANDBOX
+	$(magentov2_bin_magento) config:set payment/indodanapayment/default_order_success_status processing
+	$(magentov2_bin_magento) config:set payment/indodanapayment/default_order_failed_status canceled
 	$(magentov2_bin_magento) config:set carriers/flatrate/price 10000
 	@if [ -n "$(INDODANA_API_KEY)" ] && [ -n "$(INDODANA_API_SECRET)" ]; then \
 		$(magentov2_bin_magento) config:set payment/indodanapayment/api_key_sandbox "$(INDODANA_API_KEY)" && \

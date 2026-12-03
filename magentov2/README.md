@@ -10,6 +10,16 @@
 Magento 2.4.6 or older, or Magento 2.4.7 on PHP 8.2, must use the previous MagentoV2 release
 (MagentoV2-1.0.2) from https://github.com/indodana-finance/paylater-ecommerce-plugin-php/releases
 
+Upgrading from MagentoV2-1.0.2 (breaking change, released as 2.0.0):
+- Requires Magento 2.4.7+ and PHP 8.3+, and indodana-paylater-sdk ^3.0.
+- Controller files are renamed to PSR-4 class names (cancel.php -> Cancel.php, notify.php ->
+  Notify.php, paymentoptions.php -> Paymentoptions.php, redirectto.php -> Redirectto.php) and
+  the module's autoload.php is removed. Delete the old app/code/Indodana/PayLater folder before
+  copying the new one, or the old lowercase files stay behind.
+- Sentry error reporting is removed.
+- The store URL setting must be a domain name such as shop.example.com, without http:// or
+  https://.
+
 Contents
 - Magento Installation: set up a Magento shop (skip if you already have one)
 - Plugin Installation (zip): copy the module into app/code
@@ -165,8 +175,11 @@ Contents
       - Every make target that starts the shop sets Magento's base URL to the current tunnel URL.
         The URL changes only when the tunnel container restarts (make magentov2-stop, Docker
         restart).
-      - While the tunnel runs, the shop and its admin are reachable from the internet. Use only
-        test data, keep the random admin password, and run make magentov2-stop when done.
+      - WARNING: while the tunnel runs, anyone with the URL can reach the shop AND its admin panel
+        (/admin, with two-factor authentication disabled). Use only test data, never reuse real
+        credentials or API keys from production, keep the random admin password, and run
+        make magentov2-stop as soon as you are done. The database is published on 127.0.0.1 only,
+        not through the tunnel.
     http://localhost:6302 still reaches the PHP server directly, but Magento redirects it to
     the tunnel URL.
 

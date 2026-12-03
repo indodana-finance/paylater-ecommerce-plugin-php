@@ -13,6 +13,17 @@ GREEN='\033[0;32m'
 NC='\033[0m'
 VERSION="${MAGENTOV2_VERSION:-0.0.0}"
 
+if [ ! -f magentov2/vendor/autoload.php ]; then
+  echo "magentov2/vendor is missing. Run: make magentov2-install-dependencies" >&2
+  exit 1
+fi
+
+case "$VERSION" in
+  *[!0-9A-Za-z.+-]*|'')
+    echo "Invalid MAGENTOV2_VERSION '${VERSION}': use a version such as 2.0.0" >&2
+    exit 1 ;;
+esac
+
 echo "${GREEN}[BUILD]${NC} Cleaning old files..."
 rm -rf .build/magentov2
 mkdir -p .build/magentov2
@@ -37,29 +48,30 @@ echo "${GREEN}[BUILD]${NC} Building Composer package ${VERSION} in .build/magent
 mkdir -p .build/magentov2/composer/lib
 for path in magentov2/plugin/app/code/Indodana/PayLater/*; do
   case "$(basename "$path")" in
-    vendor|autoload.php) continue ;;
+    vendor) continue ;;
   esac
   cp -Lr "$path" .build/magentov2/composer/
 done
 cp -Lr packages/common/src .build/magentov2/composer/lib/IndodanaCommon
 
-cat > .build/magentov2/composer/composer.json <<EOF
-{
-  "name": "indodana/indodana-paylater-magento2",
-  "description": "Indodana PayLater payment method for Magento 2.4.7+",
-  "type": "magento2-module",
-  "version": "${VERSION}",
-  "require": {
-    "php": "^8.3",
-    "magento/framework": "^103.0.7",
-    "indodana/indodana-paylater-sdk": "^3.0"
-  },
-  "autoload": {
-    "files": ["registration.php"],
-    "psr-4": {
-      "Indodana\\\\PayLater\\\\": "",
-      "IndodanaCommon\\\\": "lib/IndodanaCommon/"
-    }
-  }
-}
-EOF
+# Generate composer.json with json_encode so the version and namespaces are escaped correctly
+VERSION="$VERSION" php -r '
+echo json_encode([
+  "name" => "indodana/indodana-paylater-magento2",
+  "description" => "Indodana PayLater payment method for Magento 2.4.7+",
+  "type" => "magento2-module",
+  "version" => getenv("VERSION"),
+  "require" => [
+    "php" => "^8.3",
+    "magento/framework" => "^103.0.7",
+    "indodana/indodana-paylater-sdk" => "^3.0",
+  ],
+  "autoload" => [
+    "files" => ["registration.php"],
+    "psr-4" => [
+      "Indodana\\PayLater\\" => "",
+      "IndodanaCommon\\" => "lib/IndodanaCommon/",
+    ],
+  ],
+], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), PHP_EOL;
+' > .build/magentov2/composer/composer.json

@@ -4,61 +4,51 @@ namespace Indodana\PayLater\Controller\Index;
 
 use Exception;
 use Indodana\PayLater\Helper\Transaction;
+use IndodanaCommon\IndodanaLogger;
+use Magento\Checkout\Model\Session as CheckoutSession;
+use Magento\Framework\App\Action\Context;
 use Magento\Framework\App\Action\HttpGetActionInterface;
 use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\Controller\Result\JsonFactory;
 
 class Paymentoptions extends \Magento\Framework\App\Action\Action implements HttpGetActionInterface, HttpPostActionInterface
 {
-    protected $_resultFactory;
-    protected $_transaction;
-    protected $_request;
-    protected $_checkoutSession;
+    private const DEFAULT_ERROR_MESSAGE = 'Nilai transaksi Anda tidak sesuai dengan ketentuan penggunaan Indodana Paylater';
 
-    public function __construct
-    (
-        \Magento\Framework\Controller\Result\JsonFactory $jsonResultFactory,
-        \Magento\Framework\App\Action\Context $context,
-        Transaction $transaction,
-        \Magento\Framework\App\Request\Http $request,
-        \Magento\Checkout\Model\Session $checkoutSession
-    )
-    {
-        $this->_resultFactory = $jsonResultFactory;
-        $this->_transaction = $transaction;
-        $this->_request = $request;
-        $this->_checkoutSession = $checkoutSession;
-
-        return parent::__construct($context);
+    public function __construct(
+        Context $context,
+        private readonly JsonFactory $jsonResultFactory,
+        private readonly Transaction $transaction,
+        private readonly CheckoutSession $checkoutSession
+    ) {
+        parent::__construct($context);
     }
 
-    public function execute(){
-        $result = $this->_resultFactory->create();
-        $quote = $this->_checkoutSession->getQuote();
-        $errMsg='Nilai transaksi Anda tidak sesuai dengan ketentuan penggunaan Indodana Paylater';
+    public function execute()
+    {
+        $namespace = '[MagentoV2-Indodana\PayLater\Controller\Index\Paymentoptions\execute]';
+        $quote = $this->checkoutSession->getQuote();
         $isError = false;
-        $Installment=[];
-        try{
-            $Installment=$this->_transaction->getInstallmentOptions($quote);
-        }catch (Exception $e) {
-            $isError=true;
-            $errMsg= 'Caught exception: '.  $e->getMessage() . "\n";
+        $installment = [];
+
+        try {
+            $installment = $this->transaction->getInstallmentOptions($quote);
+        } catch (Exception $e) {
+            // Log the details; the customer only sees the generic message
+            IndodanaLogger::error(sprintf('%s Error: %s', $namespace, $e->getMessage()));
+            $isError = true;
         }
 
-        $totalOrder = $this->_transaction->getTotalAmount($quote);
-        $passMinAmount = $this->_transaction->getMinimumTotalAmount() < $totalOrder;
-        $products = $this->_transaction->getProducts($quote);
-        $passMaxPrice = $totalOrder <= 25000000;
+        $totalOrder = $this->transaction->getTotalAmount($quote);
 
-        return $result->setData(
-            [
-                'Installment' => $Installment,
-                'OrderID' => $quote->getId(),
-                'CurCode' => $this->_transaction->getOrderCurrencyCode($quote),
-                'PassMinAmount' => $passMinAmount ,
-                'PassMaxItemPrice' => $passMaxPrice ,
-                'IsError' => $isError,
-                'ErrMsg' => $errMsg
-            ]
-            );
+        return $this->jsonResultFactory->create()->setData([
+            'Installment' => $installment,
+            'OrderID' => $quote->getId(),
+            'CurCode' => $this->transaction->getOrderCurrencyCode(),
+            'PassMinAmount' => $this->transaction->getMinimumTotalAmount() < $totalOrder,
+            'PassMaxItemPrice' => $totalOrder <= $this->transaction->getMaximumTotalAmount(),
+            'IsError' => $isError,
+            'ErrMsg' => self::DEFAULT_ERROR_MESSAGE,
+        ]);
     }
 }

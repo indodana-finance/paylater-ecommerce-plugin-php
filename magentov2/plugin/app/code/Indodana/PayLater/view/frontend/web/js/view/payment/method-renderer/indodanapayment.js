@@ -159,9 +159,19 @@ define(
                     type: "POST",
                     url: strurl,
                     data: {paytype:ptype},
-                    success: function(data){                        
+                    success: function(data){
+                        if (!data || !data.success || !data.Order) {
+                            alert((data && data.message) || 'Gagal membuat transaksi Indodana. Silakan coba lagi.');
+                            window.location.replace(url.build('checkout/cart'));
+                            return;
+                        }
                         window.checkoutConfig.payment.indodanapayment.redirecturl=data.Order;
                         window.location.replace(window.checkoutConfig.payment.indodanapayment.redirecturl);
+                    },
+                    error: function(xhr){
+                        var data = xhr.responseJSON;
+                        alert((data && data.message) || 'Gagal membuat transaksi Indodana. Silakan coba lagi.');
+                        window.location.replace(url.build('checkout/cart'));
                     },
                   });
                   return true;

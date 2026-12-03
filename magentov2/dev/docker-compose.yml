@@ -24,7 +24,7 @@ services:
   # Cloudflare quick tunnel: no account needed, random *.trycloudflare.com host per tunnel start.
   # set-base-url reads the host from the metrics endpoint and points Magento at it.
   tunnel:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.11.2
     command: tunnel --no-autoupdate --metrics 0.0.0.0:20241 --url http://php:6302
     ports:
       - "127.0.0.1:20241:20241"

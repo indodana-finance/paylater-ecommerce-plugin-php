@@ -38,7 +38,7 @@ class IndodanaConfiguration
     foreach ($validator->getErrors() as $configKey => $validationMessage) {
       $frontendValidationMessages[$configKey] = str_replace(
         $configKey,
-        $frontendConfigMapping[$configKey],
+        isset($frontendConfigMapping[$configKey]) ? $frontendConfigMapping[$configKey] : $configKey,
         $validationMessage
       );
     }

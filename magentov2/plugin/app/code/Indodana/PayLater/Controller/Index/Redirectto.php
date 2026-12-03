@@ -2,108 +2,98 @@
 
 namespace Indodana\PayLater\Controller\Index;
 
-use Indodana\PayLater\Helper\Transaction;
+use Exception;
 use Indodana\PayLater\Helper\Data;
-use IndodanaCommon\IndodanaInterface;
-use IndodanaCommon\IndodanaCommon;
-use IndodanaCommon\IndodanaConstant;
+use Indodana\PayLater\Helper\Transaction;
 use IndodanaCommon\IndodanaLogger;
-use Magento\Framework\App\Action\HttpGetActionInterface;
+use Magento\Checkout\Model\Session as CheckoutSession;
+use Magento\Framework\App\Action\Context;
 use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\Controller\Result\JsonFactory;
+use Magento\Sales\Api\OrderRepositoryInterface;
+use Magento\Sales\Model\Order;
+use Magento\Sales\Model\OrderFactory;
 
-class Redirectto extends \Magento\Framework\App\Action\Action implements HttpGetActionInterface, HttpPostActionInterface
+/**
+ * Called by the checkout JS after the order is placed. Creates the Indodana checkout
+ * for the session's last order and returns the Indodana payment page URL.
+ */
+class Redirectto extends \Magento\Framework\App\Action\Action implements HttpPostActionInterface
 {
-    protected $_resultFactory;
-    protected $_transaction;
-    protected $_request;
-    protected $_helper;
-    protected $_checkoutSession;
-    protected $_orderFactory;
-    protected $_orderRepository;
+    // Installment option IDs from Indodana, e.g. "30_days" or "3_months"
+    private const PAYTYPE_PATTERN = '/^[A-Za-z0-9_.-]{1,64}$/';
 
     public function __construct(
-        \Magento\Framework\Controller\Result\JsonFactory $jsonResultFactory,
-        \Magento\Framework\App\Action\Context $context,
-        \Indodana\PayLater\Helper\Transaction $transaction,
-        \Magento\Framework\App\Request\Http $request,
-        \Magento\Checkout\Model\Session $checkoutSession,
-        \Magento\Sales\Model\OrderFactory $orderFactory,
-        \Indodana\PayLater\Helper\Data $helper,
-        \Magento\Sales\Api\OrderRepositoryInterface $orderRepository
-    )
-    {
-        $this->_resultFactory = $jsonResultFactory;
-        $this->_transaction = $transaction;
-        $this->_request = $request;
-        $this->_checkoutSession = $checkoutSession;
-        $this->_orderFactory = $orderFactory;
-        $this->_helper = $helper;
-        $this->_orderRepository = $orderRepository;
-
-        return parent::__construct($context);
+        Context $context,
+        private readonly JsonFactory $jsonResultFactory,
+        private readonly Transaction $transaction,
+        private readonly CheckoutSession $checkoutSession,
+        private readonly OrderFactory $orderFactory,
+        private readonly Data $helper,
+        private readonly OrderRepositoryInterface $orderRepository
+    ) {
+        parent::__construct($context);
     }
 
-    public function getRealOrderId()
+    private function getOrder(): ?Order
     {
-        $lastorderId = $this->_checkoutSession->getLastOrderId();
-
-        return $lastorderId;
-    }
-
-    public function getOrder()
-    {
-        if ($this->_checkoutSession->getLastRealOrderId()) {
-            $order = $this->_orderFactory->create()->loadByIncrementId($this->_checkoutSession->getLastRealOrderId());
-            return $order;
+        $incrementId = $this->checkoutSession->getLastRealOrderId();
+        if (!$incrementId) {
+            return null;
         }
 
-        return false;
+        $order = $this->orderFactory->create()->loadByIncrementId($incrementId);
+
+        return $order->getId() ? $order : null;
     }
 
     public function execute()
-    {   $namespace = '[Magentov2 - Indodana\PayLater\Controller\Index\Redirectto\execute]';
-        $post = $this->_request->getPostValue();
-        $paytype=$post['paytype'];
-        IndodanaLogger::info(
-            sprintf(
-              '%s OrderId: %s',
-              $namespace,
-              $this->getRealOrderId()
-            )
-          );
+    {
+        $namespace = '[Magentov2 - Indodana\PayLater\Controller\Index\Redirectto\execute]';
+        $result = $this->jsonResultFactory->create();
 
-        $order= $this->getOrder();
-        IndodanaLogger::info(
-            sprintf(
-              '%s $order.getId() : %s',
-              $namespace,
-              $order->getId()
-            )
-          );
+        $paytype = $this->getRequest()->getPost('paytype');
+        if (!is_string($paytype) || preg_match(self::PAYTYPE_PATTERN, $paytype) !== 1) {
+            IndodanaLogger::warning(sprintf('%s Invalid paytype: %s', $namespace, json_encode($paytype)));
 
-        if ($order) {
-            IndodanaLogger::info(
-                sprintf(
-                  '%s DefaultOrderPendingStatus: %s',
-                  $namespace,
-                  $this->_helper->getDefaultOrderPendingStatus()
-                )
-              );
-            $order->addCommentToStatusHistory(
-                'Order has been placed on Indodana',
-                $this->_helper->getDefaultOrderPendingStatus()
-            );
-            $this->_orderRepository->save($order);
+            return $result->setHttpResponseCode(400)->setData([
+                'success' => false,
+                'message' => 'Silahkan pilih tenor cicilan',
+            ]);
         }
 
-        $checkout =  $this->_transaction->checkOut($order,$paytype);
+        $order = $this->getOrder();
+        if ($order === null) {
+            IndodanaLogger::warning(sprintf('%s No last order in the checkout session', $namespace));
 
-        $result = $this->_resultFactory->create();
-        return $result->setData(
-            [
-                'success' => true,
-                'Order' => $checkout
-            ]
-        );
+            return $result->setHttpResponseCode(404)->setData([
+                'success' => false,
+                'message' => 'Order not found',
+            ]);
+        }
+
+        IndodanaLogger::info(sprintf('%s Order: %s, paytype: %s', $namespace, $order->getIncrementId(), $paytype));
+
+        try {
+            $order->addCommentToStatusHistory(
+                'Order has been placed on Indodana',
+                $this->helper->getDefaultOrderPendingStatus()
+            );
+            $this->orderRepository->save($order);
+
+            $redirectUrl = $this->transaction->checkOut($order, $paytype);
+        } catch (Exception $e) {
+            IndodanaLogger::error(sprintf('%s Error: %s', $namespace, $e->getMessage()));
+
+            return $result->setHttpResponseCode(500)->setData([
+                'success' => false,
+                'message' => 'Gagal membuat transaksi Indodana. Silakan coba lagi.',
+            ]);
+        }
+
+        return $result->setData([
+            'success' => true,
+            'Order' => $redirectUrl,
+        ]);
     }
 }

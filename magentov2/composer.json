@@ -17,7 +17,10 @@
       "type": "path",
       "url": "../packages/common",
       "options": {
-        "symlink": true
+        "symlink": true,
+        "versions": {
+          "indodana/indodana-paylater-ecommerce-common": "dev-master"
+        }
       }
     }
   ],
