@@ -1,0 +1,37 @@
+#!/bin/sh
+# Points the local PrestaShop shop at the current Cloudflare tunnel URL (https://*.trycloudflare.com).
+# The tunnel host changes whenever the tunnel container restarts, so prestashopv1-up runs this every time.
+set -e
+
+cd "$(dirname "$0")"
+
+sql() { docker compose exec -T db mariadb -uprestashop -pprestashop prestashop -N -e "$1"; }
+
+host=""
+i=0
+while [ $i -lt 30 ]; do
+  host=$(curl -fs http://127.0.0.1:20242/quicktunnel 2>/dev/null | sed -n 's/.*"hostname":"\([^"]*\)".*/\1/p')
+  [ -n "$host" ] && break
+  i=$((i + 1))
+  sleep 2
+done
+
+if [ -z "$host" ]; then
+  echo "Could not get the tunnel URL. Tunnel log:"
+  docker compose logs --tail 20 tunnel
+  exit 1
+fi
+
+current=$(sql "SELECT domain_ssl FROM ps_shop_url WHERE main = 1 LIMIT 1")
+
+if [ "$current" != "$host" ]; then
+  echo "Switching shop domain to ${host}"
+  sql "UPDATE ps_shop_url SET domain = '${host}', domain_ssl = '${host}' WHERE main = 1;
+       UPDATE ps_configuration SET value = '${host}' WHERE name IN ('PS_SHOP_DOMAIN', 'PS_SHOP_DOMAIN_SSL');
+       UPDATE ps_configuration SET value = '1' WHERE name IN ('PS_SSL_ENABLED', 'PS_SSL_ENABLED_EVERYWHERE');"
+  docker compose exec -T -u www-data web php bin/console cache:clear --no-warmup >/dev/null
+fi
+
+# Remember it for other make targets and for people looking for the URL
+mkdir -p .state
+echo "https://${host}/" > .state/dev-base-url.txt

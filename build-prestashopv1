@@ -1,7 +1,51 @@
 #!/bin/sh
-
+# Builds the PrestaShop 9 module into .build/prestashopv1/plugin/modules/indodana, with its own vendor/.
+# Zip that indodana/ folder (indodana/ at the zip root) to upload it in the PrestaShop back office;
+# release.yml does this.
+#
+# Set PRESTASHOPV1_VERSION (e.g. 2.0.0) to check that it matches the module version in indodana.php
+# and config.xml; release.yml does this so a tag cannot ship a module with another version.
+#
+# Unlike the shared build_plugin, this skips prestashopv1/upload and prestashopv1/dev (local shop
+# tooling), so builds stay fast and never ship local files.
 set -e
 
-. ./build
+GREEN='\033[0;32m'
+NC='\033[0m'
+MODULE_SRC=prestashopv1/plugin/modules/indodana
+MODULE_DIR=.build/prestashopv1/plugin/modules/indodana
 
-build_plugin "prestashopv1" "modules/indodana"
+if [ ! -f prestashopv1/vendor/autoload.php ]; then
+  echo "prestashopv1/vendor is missing. Run: make prestashopv1-install-dependencies" >&2
+  exit 1
+fi
+
+module_version=$(sed -n "s/.*\$this->version = '\([^']*\)'.*/\1/p" "$MODULE_SRC/indodana.php")
+config_version=$(sed -n 's/.*<version><!\[CDATA\[\([^]]*\)\]\]><\/version>.*/\1/p' "$MODULE_SRC/config.xml")
+if [ "$module_version" != "$config_version" ]; then
+  echo "Module version in indodana.php (${module_version}) and config.xml (${config_version}) differ" >&2
+  exit 1
+fi
+if [ -n "$PRESTASHOPV1_VERSION" ] && [ "$PRESTASHOPV1_VERSION" != "$module_version" ]; then
+  echo "PRESTASHOPV1_VERSION ${PRESTASHOPV1_VERSION} does not match the module version ${module_version}." >&2
+  echo "Update \$this->version in indodana.php and <version> in config.xml." >&2
+  exit 1
+fi
+
+echo "${GREEN}[BUILD]${NC} Cleaning old files..."
+rm -rf .build/prestashopv1
+mkdir -p .build/prestashopv1/plugin/modules
+
+echo "${GREEN}[BUILD]${NC} Building module ${module_version} in ${MODULE_DIR}..."
+cp -Lr "$MODULE_SRC" "$MODULE_DIR"
+cp -Lr prestashopv1/vendor "$MODULE_DIR/vendor"
+
+# packages/common is a symlink, so a local copy may carry its own dev vendor/ and tests/.
+# They are not autoloaded and must not ship.
+rm -rf "$MODULE_DIR/vendor/indodana/indodana-paylater-ecommerce-common/vendor"
+rm -rf "$MODULE_DIR/vendor/indodana/indodana-paylater-ecommerce-common/tests"
+rm -rf "$MODULE_DIR/vendor/indodana/indodana-paylater-ecommerce-common/.coverage"
+rm -f "$MODULE_DIR/vendor/indodana/indodana-paylater-ecommerce-common/.phpunit.result.cache"
+
+# PrestaShop blocks direct HTTP access to module folders through an index.php in each of them
+find "$MODULE_DIR/vendor" -type d -exec sh -c '[ -f "$1/index.php" ] || cp "$2" "$1/index.php"' _ {} "$MODULE_SRC/index.php" \;

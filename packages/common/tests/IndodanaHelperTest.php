@@ -17,7 +17,8 @@ use IndodanaCommon\IndodanaHelper;
  */
 class IndodanaHelperTest extends TestCase
 {
-  public function tearDown()
+  /** @after */
+  public function tearDownMocks()
   {
     Mockery::close();
   }

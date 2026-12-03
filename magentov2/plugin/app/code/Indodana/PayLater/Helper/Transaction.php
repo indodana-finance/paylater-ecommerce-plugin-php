@@ -1,12 +1,14 @@
 <?php
 
 namespace Indodana\PayLater\Helper;
-require_once( dirname(dirname(__FILE__)) . '/vendor/autoload.php');
 use IndodanaCommon\IndodanaInterface;
 use IndodanaCommon\IndodanaCommon;
 use IndodanaCommon\IndodanaConstant;
+use IndodanaCommon\IndodanaLogger;
 use Magento\Framework\App\Helper\AbstractHelper;
-use \Magento\Framework\App\Filesystem\DirectoryList;
+use Magento\Framework\App\Filesystem\DirectoryList;
+use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Framework\Filesystem;
 
 class Transaction extends AbstractHelper implements IndodanaInterface
 {
@@ -14,8 +16,6 @@ class Transaction extends AbstractHelper implements IndodanaInterface
   protected $_helper;
   protected $_customer;
   protected $_urlInterface;
-  protected $_dir;
-  protected $objectManager;
   protected $imageHelperFactory;
   protected $_storeManager;
   protected $_currency;
@@ -25,11 +25,15 @@ class Transaction extends AbstractHelper implements IndodanaInterface
   /// remove/fill empty prefix orderid for production
   public const PREVIX_ORDERID='';
 
+  // Indodana PayLater transaction limits (IDR)
+  public const MINIMUM_TOTAL_AMOUNT = 10000;
+  public const MAXIMUM_TOTAL_AMOUNT = 25000000;
+
   public function __construct(
     Data $helper,
     \Magento\Customer\Api\CustomerRepositoryInterface $customerRepositoryInterface,
     \Magento\Framework\UrlInterface $urlInterface,
-    \Magento\Framework\App\Filesystem\DirectoryList $directoryList,
+    Filesystem $filesystem,
     \Magento\Catalog\Helper\ImageFactory $imageHelperFactory,
     \Magento\Store\Model\StoreManagerInterface $storeManager,
     \Magento\Directory\Model\Currency $currency
@@ -38,17 +42,17 @@ class Transaction extends AbstractHelper implements IndodanaInterface
           $this->_helper = $helper;
           $this->_customer= $customerRepositoryInterface;
           $this->_urlInterface = $urlInterface;
-          $this->_dir = $directoryList;
           $this->imageHelperFactory = $imageHelperFactory;
           $this->_storeManager = $storeManager;
           $this->_currency = $currency;
-          $this->objectManager = \Magento\Framework\App\ObjectManager::getInstance();
 
-          /// use by indodana logger
-          define('INDODANA_LOG_DIR',$this->_dir->getPath('log'). DIRECTORY_SEPARATOR . 'Indodana' . DIRECTORY_SEPARATOR );
-
-          if (!is_dir(INDODANA_LOG_DIR)) {
-            mkdir(INDODANA_LOG_DIR, 0777, true);
+          // IndodanaLogger (packages/common) writes to the INDODANA_LOG_DIR constant. It needs
+          // Magento's log path, which is only known once DI runs, so it is defined here.
+          // Magento's Filesystem creates the directory with the store's configured permissions.
+          if (!defined('INDODANA_LOG_DIR')) {
+            $logDirectory = $filesystem->getDirectoryWrite(DirectoryList::LOG);
+            $logDirectory->create('Indodana');
+            define('INDODANA_LOG_DIR', $logDirectory->getAbsolutePath('Indodana') . DIRECTORY_SEPARATOR);
           }
   }
 
@@ -77,7 +81,12 @@ class Transaction extends AbstractHelper implements IndodanaInterface
 
   public function getMinimumTotalAmount()
   {
-    return (float) 10000;
+    return (float) self::MINIMUM_TOTAL_AMOUNT;
+  }
+
+  public function getMaximumTotalAmount()
+  {
+    return (float) self::MAXIMUM_TOTAL_AMOUNT;
   }
 
   public function getOrderCurrencyCode()
@@ -159,22 +168,32 @@ class Transaction extends AbstractHelper implements IndodanaInterface
 
   public function getCustomerDetails($order)
   {
-    $customerFactory = $this->objectManager->get('\Magento\Customer\Model\CustomerFactory')->create();
     $customerId = $order->getCustomerId();
-    $customer = $customerFactory->load($customerId);
+    $billingAddress = $order->getBillingAddress();
     // Get phone from billing address whenever possible
-    $phone = $order->getBillingAddress()->getTelephone();
-    // If the user didn't login, customer won't exist
-    // Therefore, we will get the billing address instead
-    if (!$customer->getId()) {
-      $billingAddress = $order->getBillingAddress();
+    $phone = $billingAddress->getTelephone();
+    $guestDetails = [
+      'firstName' => $billingAddress->getFirstname(),
+      'lastName'  => $billingAddress->getLastname(),
+      'email'     => $billingAddress->getEmail(),
+      'phone'     => $phone,
+    ];
 
-      return [
-        'firstName' => $billingAddress->getFirstname(),
-        'lastName'  => $billingAddress->getLastname(),
-        'email'     => $billingAddress->getEmail(),
-        'phone'     => $phone,
-      ];
+    // Guest checkout has no customer, so use the billing address instead
+    if (!$customerId) {
+      return $guestDetails;
+    }
+
+    try {
+      $customer = $this->_customer->getById($customerId);
+    } catch (NoSuchEntityException $e) {
+      // The customer account was deleted after the order was placed
+      IndodanaLogger::warning(sprintf(
+        '[MagentoV2-Indodana\PayLater\Helper\Transaction\getCustomerDetails] Customer %s not found, using the billing address',
+        $customerId
+      ));
+
+      return $guestDetails;
     }
 
     return [

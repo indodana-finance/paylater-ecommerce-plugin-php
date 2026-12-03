@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ae8d8cb26dfd1e0d21ad470639915c90",
+    "content-hash": "3f0408675496d15b0769cadcb25ea220",
     "packages": [
         {
             "name": "indodana/indodana-paylater-sdk",

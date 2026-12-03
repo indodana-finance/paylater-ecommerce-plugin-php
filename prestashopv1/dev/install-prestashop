@@ -1,0 +1,66 @@
+#!/bin/sh
+# Installs a local PrestaShop 9 dev shop into prestashopv1/upload using Docker.
+# Run it through `make prestashopv1-shop-install` from the repository root.
+# Safe to re-run: an installed shop is left as it is.
+set -e
+
+cd "$(dirname "$0")"
+
+step() { printf '\n\033[0;32m[PRESTASHOP]\033[0m %s\n' "$1"; }
+
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker is not running. Start Docker Desktop and try again."
+  exit 1
+fi
+
+mkdir -p ../upload
+
+# The official image's start script can stop after a successful install and leave install.lock
+# behind (PrestaShop 9.2's installer already deletes install/, and the script then fails to). The
+# lock makes the image skip Apache's normal start, so remove it and start the container again.
+finish_install() {
+  rm -f ../upload/install.lock
+  docker compose up -d --wait db
+  docker compose up -d web
+}
+
+if [ -f ../upload/app/config/parameters.php ]; then
+  step "PrestaShop already installed in prestashopv1/upload, skipping install"
+  finish_install
+  exit 0
+fi
+
+# The shop is reachable through a public tunnel, so no fixed default password.
+# Without ADMIN_PASSWORD a random one is generated and saved to prestashopv1/dev/.state/dev-admin-password.txt
+# (saved before the install starts, so it is not lost if a later step fails).
+ADMIN_PASSWD=${ADMIN_PASSWORD:-Dev$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')7}
+export ADMIN_PASSWD
+mkdir -p .state
+printf '%s\n' "$ADMIN_PASSWD" > .state/dev-admin-password.txt
+chmod 600 .state/dev-admin-password.txt
+
+step "Starting MariaDB and PrestaShop; the first start installs PrestaShop (a few minutes)"
+docker compose up -d --wait db
+docker compose up -d web
+
+i=0
+until docker compose logs web 2>/dev/null | grep -q -e '-- Installation successful! --' -e 'PrestaShop installation failed'; do
+  i=$((i + 1))
+  if [ $i -gt 180 ]; then
+    echo "PrestaShop install did not finish in 15 minutes. Log:"
+    docker compose logs --tail 40 web
+    exit 1
+  fi
+  sleep 5
+done
+
+if ! docker compose logs web 2>/dev/null | grep -q -e '-- Installation successful! --'; then
+  echo "PrestaShop install failed. Log:"
+  docker compose logs --tail 40 web
+  exit 1
+fi
+
+# Wait for the image's start script to finish (or stop) before restarting the container
+sleep 5
+finish_install
+step "PrestaShop installed. Admin login: ${ADMIN_MAIL:-admin@example.com}, password in prestashopv1/dev/.state/dev-admin-password.txt"

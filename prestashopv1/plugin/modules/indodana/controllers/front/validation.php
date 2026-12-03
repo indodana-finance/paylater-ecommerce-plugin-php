@@ -28,38 +28,36 @@
  *  International Registered Trademark & Property of PrestaShop SA
  */
 
-require_once(_PS_MODULE_DIR_ . 'indodana' . DIRECTORY_SEPARATOR . 'tools' . DIRECTORY_SEPARATOR . 'IndodanaTools.php');
 
+require_once _PS_MODULE_DIR_ . 'indodana' . DIRECTORY_SEPARATOR . 'tools' . DIRECTORY_SEPARATOR . 'IndodanaTools.php';
+
+/**
+ * Checkout form target: creates the order (awaiting Indodana payment), creates the Indodana
+ * transaction and redirects the customer to the Indodana payment page.
+ */
 class IndodanaValidationModuleFrontController extends ModuleFrontController
 {
-  /**
-   * This class should be use by your Instant Payment
-   * Notification system to validate the order remotely
-   */
+  // Installment option IDs from Indodana, e.g. "30_days" or "3_months"
+  const PAYMENT_TYPE_PATTERN = '/^[A-Za-z0-9_.-]{1,64}$/';
+
   public function postProcess()
   {
-    /**
-     * If the module is not active anymore, no need to process anything.
-     */
+    $namespace = '[PrestashopV1-validateOrder]';
     $cart = $this->context->cart;
 
-    // show error page when cart is empty
     if (!Validate::isLoadedObject($cart)) {
-      $this->errors[] = $this->module->l('Cart is empty');
-      $this->context->smarty->assign([
-        'baseUrl' => _PS_BASE_URL_,
-        'moduleName' =>  $this->module->name
-      ]);
-
-      return $this->setTemplate('error.tpl');
+      return $this->showError($this->module->l('Cart is empty', 'validation'));
     }
+
+    $paymentType = Tools::getValue('indodana_selection');
 
     if (
       $cart->id_customer == 0
       || $cart->id_address_delivery == 0
       || $cart->id_address_invoice == 0
       || !$this->module->active
-      || empty($_POST['indodana_selection'])
+      || !is_string($paymentType)
+      || preg_match(self::PAYMENT_TYPE_PATTERN, $paymentType) !== 1
     ) {
       Tools::redirect('index.php?controller=order&step=1');
     }
@@ -68,13 +66,13 @@ class IndodanaValidationModuleFrontController extends ModuleFrontController
     // customer changed his address just before the end of the checkout process
     $authorized = false;
     foreach (Module::getPaymentModules() as $module) {
-      if ($module['name'] == 'indodana') {
+      if ($module['name'] == $this->module->name) {
         $authorized = true;
         break;
       }
     }
     if (!$authorized) {
-      die($this->module->getTranslator()->trans('This payment method is not available.', [], 'Modules.Wirepayment.Shop'));
+      return $this->showError($this->module->l('This payment method is not available.', 'validation'));
     }
 
     $customer = new Customer($cart->id_customer);
@@ -82,84 +80,31 @@ class IndodanaValidationModuleFrontController extends ModuleFrontController
       Tools::redirect('index.php?controller=order&step=1');
     }
 
-    /**
-     * Prestashop v1.7 phone number is optional by default
-     * We have to validate it
-     */
-    if (_PS_VERSION_ >= 1.7) {
-      $invoiceDetails = new Address((int) $cart->id_address_invoice);
-      $deliveryDetails = new Address((int) $cart->id_address_delivery);
-      if (empty($invoiceDetails->phone) || empty($deliveryDetails->phone)) {
-        $this->errors[] = $this->l('Phone number is required');
-        $this->redirectWithNotifications('index.php?controller=order&step=1');
-      }
+    // The phone number is optional in PrestaShop, but Indodana requires it
+    $invoiceDetails = new Address((int) $cart->id_address_invoice);
+    $deliveryDetails = new Address((int) $cart->id_address_delivery);
+    if (
+      (empty($invoiceDetails->phone) && empty($invoiceDetails->phone_mobile))
+      || (empty($deliveryDetails->phone) && empty($deliveryDetails->phone_mobile))
+    ) {
+      $this->errors[] = $this->module->l('Phone number is required', 'validation');
+      $this->redirectWithNotifications('index.php?controller=order&step=1');
     }
-
-    $currency = $this->context->currency;
-    $total = (float) $cart->getOrderTotal(true, Cart::BOTH);
-
-    $paymentStatus = Configuration::get('INDODANA_DEFAULT_ORDER_PENDING_STATUS');
-    $message = null;
-
-    $namespace = '[PrestashopV1-validateOrder]';
-    $log = $this->getValidateOrderLogData($cart);
-
-    IndodanaCommon\IndodanaLogger::info(
-      sprintf(
-        '%s Request body: %s',
-        $namespace,
-        json_encode($log)
-      )
-    );
-
-    /**
-     * Create order
-     */
-    $this->module->validateOrder(
-      $cart->id,
-      $paymentStatus,
-      $total,
-      $this->module->displayName,
-      $message,
-      [],
-      (int) $currency->id,
-      false,
-      $customer->secure_key
-    );
-
-    $orderId = Order::getOrderByCartId((int) $cart->id);
-    $order = new Order((int) $orderId);
-
-    /**
-     * An error occured and is shown on a new page.
-     */
-    if (!$orderId) {
-      $this->errors[] = $this->module->l('An error occured. Please contact the merchant to have more informations');
-
-      return $this->setTemplate('error.tpl');
-    }
-
-    /**
-     * The order has been placed so we redirect the customer on the indodana payment page.
-     */
-    $moduleId = $this->module->id;
-    $approveUrl = $this->context->link->getModuleLink(
-      $this->module->name,
-      'approve',
-      ['id_order' => $orderId],
-      true
-    );
-    $cancelUrl = $this->context->link->getModuleLink(
-      $this->module->name,
-      'cancel',
-      ['id_order' => $orderId],
-      true
-    );
-    $backUrl = _PS_BASE_URL_ . '/index.php?controller=order-confirmation&id_cart=' . $cart->id . '&id_module=' . $moduleId . '&id_order=' . $orderId . '&key=' . $customer->secure_key;
 
     $indodanaTools = new IndodanaTools();
-    $redirectUrl = $indodanaTools->getIndodanaCommon()->checkout([
-      'merchantOrderId' => $orderId . '-' . $order->reference,
+
+    IndodanaCommon\IndodanaLogger::info(sprintf(
+      '%s Request body: %s',
+      $namespace,
+      json_encode(array_merge($indodanaTools->getBillingAddress($cart), [
+        'paymentMethod' => $this->module->name,
+        'paymentSelection' => $paymentType,
+        'totalAmount' => $indodanaTools->getTotalAmount($cart),
+      ]))
+    ));
+
+    // Read the amounts before validateOrder() empties the cart
+    $checkoutInput = [
       'totalAmount' => $indodanaTools->getTotalAmount($cart),
       'discountAmount' => $indodanaTools->getTotalDiscountAmount($cart),
       'shippingAmount' => $indodanaTools->getTotalShippingAmount($cart),
@@ -168,28 +113,67 @@ class IndodanaValidationModuleFrontController extends ModuleFrontController
       'adminFeeAmount' => $indodanaTools->getAdminFeeAmount($cart),
       'additionalFeeAmount' => $indodanaTools->getAdditionalFeeAmount($cart),
       'insuranceFeeAmount' => $indodanaTools->getInsuranceFeeAmount($cart),
-      'customerDetails' => $indodanaTools->getCustomerDetails($order),
-      'billingAddress' => $indodanaTools->getBillingAddress($order),
-      'shippingAddress' => $indodanaTools->getShippingAddress($order),
-      'paymentType' => $_POST['indodana_selection'],
-      'approvedNotificationUrl' => $approveUrl,
-      'cancellationRedirectUrl' => $cancelUrl,
-      'backToStoreUrl' => $backUrl
+    ];
+
+    $this->module->validateOrder(
+      (int) $cart->id,
+      (int) Configuration::get('INDODANA_DEFAULT_ORDER_PENDING_STATUS'),
+      (float) $cart->getOrderTotal(true, Cart::BOTH),
+      $this->module->displayName,
+      null,
+      [],
+      (int) $this->context->currency->id,
+      false,
+      $customer->secure_key
+    );
+
+    $order = new Order((int) $this->module->currentOrder);
+    if (!Validate::isLoadedObject($order)) {
+      return $this->showError($this->module->l('An error occured. Please contact the merchant to have more informations', 'validation'));
+    }
+
+    $approveUrl = $this->context->link->getModuleLink($this->module->name, 'approve', [], true);
+    $cancelUrl = $this->context->link->getModuleLink(
+      $this->module->name,
+      'cancel',
+      ['id_order' => $order->id, 'key' => $customer->secure_key],
+      true
+    );
+    $backUrl = $this->context->link->getPageLink('order-confirmation', true, null, [
+      'id_cart' => (int) $cart->id,
+      'id_module' => (int) $this->module->id,
+      'id_order' => (int) $order->id,
+      'key' => $customer->secure_key,
     ]);
+
+    try {
+      $redirectUrl = $indodanaTools->getIndodanaCommon()->checkout(array_merge($checkoutInput, [
+        'merchantOrderId' => $order->id . '-' . $order->reference,
+        'customerDetails' => $indodanaTools->getCustomerDetails($order),
+        'billingAddress' => $indodanaTools->getBillingAddress($order),
+        'shippingAddress' => $indodanaTools->getShippingAddress($order),
+        'paymentType' => $paymentType,
+        'approvedNotificationUrl' => $approveUrl,
+        'cancellationRedirectUrl' => $cancelUrl,
+        'backToStoreUrl' => $backUrl,
+      ]));
+    } catch (Exception $e) {
+      IndodanaCommon\IndodanaLogger::error(sprintf('%s Order %s: %s', $namespace, $order->id, $e->getMessage()));
+      $order->setCurrentState((int) Configuration::get('INDODANA_DEFAULT_ORDER_FAILED_STATUS'));
+
+      return $this->showError($this->module->l('Failed to create the Indodana transaction. Please try again.', 'validation'));
+    }
 
     Tools::redirect($redirectUrl);
   }
 
-  private function getValidateOrderLogData($cart)
+  private function showError($message)
   {
-    $indodanaTools = new IndodanaTools();
-    $billingAddress = $indodanaTools->getBillingAddress($cart);
-    $payment = [
-      'paymentMethod' => $this->module->name,
-      'paymentSelection' => $_POST['indodana_selection'],
-      'totalAmount' => $indodanaTools->getTotalAmount($cart)
-    ];
+    $this->errors[] = $message;
+    $this->context->smarty->assign([
+      'moduleName' => $this->module->name,
+    ]);
 
-    return array_merge($billingAddress, $payment);
+    return $this->setTemplate('module:indodana/views/templates/front/error.tpl');
   }
 }

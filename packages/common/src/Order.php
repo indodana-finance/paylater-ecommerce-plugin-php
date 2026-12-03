@@ -2,13 +2,10 @@
 
 namespace IndodanaCommon;
 
-use Respect\Validation\Validator;
-use Indodana\RespectValidation\RespectValidationHelper;
 use IndodanaCommon\Exceptions\IndodanaCommonException;
 use IndodanaCommon\IndodanaConstant;
 use IndodanaCommon\Seller;
-
-Validator::with('IndodanaCommon\\Validation\\Rules');
+use IndodanaCommon\Validation\Validator;
 
 class Order
 {
@@ -23,22 +20,20 @@ class Order
   private $amount;
   private $items;
 
-  public function __construct(array $input = [], Seller $seller)
+  public function __construct(array $input, Seller $seller)
   {
-    $validator = Validator::create()
-      ->key('totalAmount', Validator::numberType()->notOptional())
-      ->key('products', Validator::arrayType()->notEmpty())
-      ->key('shippingAmount', Validator::numberType()->notOptional())
-      ->key('taxAmount', Validator::numberType()->notOptional())
-      ->key('discountAmount', Validator::numberType()->notOptional())
+    $validator = Validator::create($input)
+      ->key('totalAmount', Validator::numberType())
+      ->key('products', Validator::arrayNotEmpty())
+      ->key('shippingAmount', Validator::numberType())
+      ->key('taxAmount', Validator::numberType())
+      ->key('discountAmount', Validator::numberType())
       ->key('adminFeeAmount', Validator::numberType(), false)
       ->key('additionalFeeAmount', Validator::numberType(), false)
       ->key('insuranceFeeAmount', Validator::numberType(), false);
 
-    $validationResult = RespectValidationHelper::validate($validator, $input);
-
-    if (!$validationResult->isSuccess()) {
-      throw new IndodanaCommonException($validationResult->printErrorMessages());
+    if (!$validator->isSuccess()) {
+      throw new IndodanaCommonException($validator->printErrorMessages());
     }
 
     $this->amount = $input['totalAmount'];
