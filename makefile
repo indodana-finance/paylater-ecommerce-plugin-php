@@ -243,10 +243,15 @@ magentov2-check-shop:
 
 
 
-# Prestashop V1
+# Prestashop V1 (PrestaShop 9)
 # ----------------------------------
-prestashopv1_build_dir = .build/prestashopv1/upload
+# The local shop runs in Docker (prestashopv1/dev), see "Local Development" in prestashopv1/README.md
 prestashopv1_dir = ./prestashopv1
+prestashopv1_shop_dir = ./prestashopv1/upload
+prestashopv1_state_dir = ./prestashopv1/dev/.state
+prestashopv1_compose = docker compose -f $(prestashopv1_dir)/dev/docker-compose.yml
+prestashopv1_console = $(prestashopv1_compose) exec -T -u www-data web php bin/console
+prestashopv1_config = $(prestashopv1_console) prestashop:config set
 
 prestashopv1-install-dependencies:
 	cd ./prestashopv1/ && composer install
@@ -254,11 +259,74 @@ prestashopv1-install-dependencies:
 prestashopv1-build:
 	./build-prestashopv1
 
-prestashopv1-test:
-	$(prestashopv1_dir)/vendor/bin/
+# One-time: install a PrestaShop dev shop into prestashopv1/upload, then deploy the module into it
+prestashopv1-shop-install: prestashopv1-install-dependencies
+	$(prestashopv1_dir)/dev/install-prestashop
+	$(MAKE) prestashopv1-serve
 
-prestashopv1-serve: prestashopv1-build
-	php5.6 -S localhost:6401 -t $(prestashopv1_build_dir)
+# Build the module, copy it into the local shop, and install it (or run its upgrade scripts)
+prestashopv1-deploy: prestashopv1-up prestashopv1-build
+	mkdir -p $(prestashopv1_shop_dir)/modules/indodana
+	rsync -a --delete --exclude 'config_*.xml' .build/prestashopv1/plugin/modules/indodana/ $(prestashopv1_shop_dir)/modules/indodana/
+	@if $(prestashopv1_console) prestashop:module:list 2>/dev/null | grep -q ' indodana '; then \
+		$(prestashopv1_console) prestashop:module upgrade indodana; \
+	else \
+		$(prestashopv1_console) prestashop:module install indodana; \
+	fi
+	$(prestashopv1_console) cache:clear --no-warmup
+
+prestashopv1-serve: prestashopv1-up
+	$(MAKE) prestashopv1-deploy
+	$(MAKE) prestashopv1-seed
+	@$(MAKE) -s prestashopv1-urls
+
+# Make sure the first demo product costs IDR 150,000, a carrier delivers to Indonesia, and Indodana
+# PayLater is configured for the sandbox. Safe to re-run; prestashopv1-serve runs it every time.
+# Pass sandbox keys once to store them: make prestashopv1-seed INDODANA_API_KEY=... INDODANA_API_SECRET=...
+prestashopv1-seed: prestashopv1-up
+	$(prestashopv1_compose) exec -T db mariadb -uprestashop -pprestashop prestashop < $(prestashopv1_dir)/dev/seed-shop.sql
+	$(prestashopv1_config) INDODANA_ENVIRONMENT --value SANDBOX
+	$(prestashopv1_config) INDODANA_STORE_NAME --value "Indodana Dev Shop"
+	$(prestashopv1_config) INDODANA_STORE_URL --value "$$(sed 's#^https://##; s#/$$##' $(prestashopv1_state_dir)/dev-base-url.txt)"
+	$(prestashopv1_config) INDODANA_STORE_EMAIL --value dev@example.com
+	$(prestashopv1_config) INDODANA_STORE_PHONE --value 081234567890
+	$(prestashopv1_config) INDODANA_STORE_CITY --value Jakarta
+	$(prestashopv1_config) INDODANA_STORE_ADDRESS --value "Jl. Dev No. 1"
+	$(prestashopv1_config) INDODANA_STORE_POSTAL_CODE --value 12345
+	@if [ -n "$(INDODANA_API_KEY)" ] && [ -n "$(INDODANA_API_SECRET)" ]; then \
+		$(prestashopv1_config) INDODANA_API_KEY --value "$(INDODANA_API_KEY)" >/dev/null && \
+		$(prestashopv1_config) INDODANA_API_SECRET --value "$(INDODANA_API_SECRET)" >/dev/null && \
+		echo "Indodana sandbox API key and secret saved"; \
+	fi
+	$(prestashopv1_console) cache:clear --no-warmup
+
+# Start the shop containers and public tunnel if they are not running (no-op when they are),
+# and point PrestaShop at the tunnel's https URL (Indodana only accepts https URLs)
+prestashopv1-up: prestashopv1-check-shop
+	$(prestashopv1_compose) up -d --wait db
+	$(prestashopv1_compose) up -d web tunnel
+	$(prestashopv1_dir)/dev/set-base-url
+
+# Print the shop's current public URLs
+prestashopv1-urls: prestashopv1-check-shop
+	@url=$$(cat $(prestashopv1_state_dir)/dev-base-url.txt); \
+	echo ""; \
+	echo "Shop (public, via Cloudflare tunnel): $${url}"; \
+	echo "Admin: $${url}admin-dev (admin@example.com, password in $(prestashopv1_state_dir)/dev-admin-password.txt)"; \
+	echo "The tunnel URL changes when the tunnel restarts. Run make prestashopv1-stop when done testing."
+
+prestashopv1-stop:
+	$(prestashopv1_compose) stop
+
+# Run any PrestaShop console command, e.g. make prestashopv1-console CMD="prestashop:module:list"
+prestashopv1-console: prestashopv1-up
+	$(prestashopv1_console) $(CMD)
 
 prestashopv1-log-tail:
-	tail -f ./$(prestashopv1_build_dir)/library/Indodana/Payment/log/info.log
+	tail -F $(prestashopv1_shop_dir)/var/logs/indodana/info.log
+
+prestashopv1-check-shop:
+	@if [ ! -f $(prestashopv1_shop_dir)/app/config/parameters.php ]; then \
+		echo "No PrestaShop shop installed in $(prestashopv1_shop_dir). Run: make prestashopv1-shop-install"; \
+		exit 1; \
+	fi

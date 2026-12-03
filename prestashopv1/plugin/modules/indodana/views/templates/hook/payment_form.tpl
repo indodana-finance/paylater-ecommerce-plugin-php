@@ -1,8 +1,8 @@
 {*
  * Form to be displayed in the payment step
  *}
-<form method="post" action="{$action}" class="form-indodana">
-  <p>{$description}</p>
+<form method="post" action="{$action|escape:'htmlall':'UTF-8'}" class="form-indodana">
+  <p>{$description|escape:'htmlall':'UTF-8'}</p>
   <div class="indodana-payment-option">
     {foreach from=$installmentOptions item=option}
       <div class="form-check">
@@ -10,16 +10,16 @@
           class="form-check-input"
           type="radio"
           name="indodana_selection"
-          id="indodana_selection_{$option.id}"
-          value="{$option.id}"
+          id="indodana_selection_{$option.id|escape:'htmlall':'UTF-8'}"
+          value="{$option.id|escape:'htmlall':'UTF-8'}"
           style="margin-left: 0;"
           required>
-        <label class="form-check-label label-type" for="indodana_selection_{$option.id}">
-          {$option.paymentType}
+        <label class="form-check-label label-type" for="indodana_selection_{$option.id|escape:'htmlall':'UTF-8'}">
+          {$option.paymentType|escape:'htmlall':'UTF-8'}
         </label>
         <div class="filler"></div>
-        <label class="form-check-label label-amount" for="indodana_selection_{$option.id}">
-          {Tools::displayPrice($option.monthlyInstallment)}/bulan
+        <label class="form-check-label label-amount" for="indodana_selection_{$option.id|escape:'htmlall':'UTF-8'}">
+          {$option.monthlyInstallmentFormatted|escape:'htmlall':'UTF-8'}/bulan
         </label>
       </div>
     {/foreach}
@@ -64,11 +64,11 @@
   }
 </style>
 
-{if $totalAmount < 10000 || $totalAmount > 25000000}
+{if !$isAmountAllowed}
   <script>
-    // disable payment method when total amount less than 10000 or more than 25000000
+    // disable the payment method when the total is outside Indodana's limits (Indodana::MINIMUM_TOTAL_AMOUNT and MAXIMUM_TOTAL_AMOUNT)
     document.addEventListener("DOMContentLoaded", function() {
-      var input = document.querySelector('[data-module-name="{$displayName}"]');
+      var input = document.querySelector('[data-module-name="{$displayName|escape:'javascript':'UTF-8'}"]');
       var paymentOption = input.closest('.payment-option');
 
       input.setAttribute('disabled', '');

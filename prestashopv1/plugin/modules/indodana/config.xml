@@ -2,7 +2,7 @@
 <module>
 	<name>indodana</name>
 	<displayName><![CDATA[Indodana PayLater]]></displayName>
-	<version><![CDATA[0.1.0]]></version>
+	<version><![CDATA[2.0.0]]></version>
 	<description><![CDATA[Indodana PayLater redirects customers to Indodana during checkout.]]></description>
 	<author><![CDATA[Indodana]]></author>
 	<tab><![CDATA[payments_gateways]]></tab>

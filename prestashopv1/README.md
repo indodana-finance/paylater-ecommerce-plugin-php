@@ -1,206 +1,205 @@
-# Prestashop V1
+# Indodana PayLater module for PrestaShop 9 (PHP 8.3+)
+
+| PrestaShop | Supported PHP |
+|------------|---------------|
+| 9.0        | 8.3, 8.4 |
+| 9.1, 9.2   | 8.3, 8.4, 8.5 |
+
+The module needs PHP 8.3+ (indodana-paylater-sdk 3). PrestaShop 8 and older cannot run on PHP 8.3, so
+PrestaShop 1.6, 1.7 and 8 shops must use the previous release (PrestashopV1-1.0.0) from
+https://github.com/indodana-finance/paylater-ecommerce-plugin-php/releases
+
+The shop's default country must be Indonesia and the store currency IDR.
 
 ## Table of Contents
 
-[Getting Started](#getting-started)
-
-- [Aplication Setup](#application-setup)
-
-[Concepts](#concepts)
-
-- [Module Structure](#module-structure)
-- [Hooks](#hooks)
-- [ObjectModel class](#objectmodel-class)
-- [Template engine: Smarty](#template-engine-smarty)
-- [Passing data to Smarty view](#passing-data-to-smarty-view)
-- [Backward compatibility with PrestaShop 1.6](#backward-compatibility-with-prestashop-16)
-
-[How the Module Works](#how-the-module-works)
-
-- [Back Office](#back-office)
-- [Front Office](#front-office)
-- [Handling payment notification from Indodana](#handling-payment-notification-from-indodana)
+- [Upgrading from PrestashopV1-1.0.0](#upgrading-from-prestashopv1-100)
+- [Module Installation](#module-installation)
+- [Local Development](#local-development)
+- [Releasing](#releasing)
+- [Concepts](#concepts)
+- [How the Module Works](#how-the-module-works)
 
 ---
 
-## Getting Started
+## Upgrading from PrestashopV1-1.0.0
 
-### Application Setup
+This is a breaking change, released as 2.0.0:
 
-1. Setup Database.
+- Requires PrestaShop 9.0+ and PHP 8.3+, and indodana-paylater-sdk ^3.0. Upgrade PrestaShop first.
+- PrestaShop 1.6 support (`displayPayment` hook and the `redirect` page) is removed. The upgrade
+  script (`upgrade/upgrade-2.0.0.php`) unregisters the old hooks.
+- Logs move from `modules/indodana/log/` (reachable over HTTP) to `var/logs/indodana/`. Delete the
+  old `modules/indodana/log/` folder if it is still there.
+- The cancel URL now carries the customer's secure key. A customer who cancels an order created
+  before the upgrade must be logged in for the order to be marked as failed.
+- Sentry error reporting is removed.
 
-   ```sql
-   mysql> CREATE DATABASE prestashopv1;
+To upgrade, upload the new zip in the back office (see below). PrestaShop runs the upgrade script.
 
-   mysql> CREATE USER 'prestashopv1' IDENTIFIED BY 'prestashopv1';
+## Module Installation
 
-   mysql> GRANT ALL PRIVILEGES ON prestashopv1.* TO 'prestashopv1';
-   ```
+1. Download the PrestashopV1 release asset `prestashop_v1-<version>.zip` (for example
+   `prestashop_v1-2_0_0.zip`) from https://github.com/indodana-finance/paylater-ecommerce-plugin-php/releases.
+   The zip contains the `indodana/` module folder.
+2. In the back office, go to **Modules > Module Manager > Upload a module** and upload the zip.
+   Or extract it into `<prestashop_root>/modules/` and run
+   `php bin/console prestashop:module install indodana`.
+3. Click **Configure** on Indodana PayLater and fill in:
+   - Environment (`SANDBOX` for testing), and the API key and secret for that environment from Indodana
+   - Store name, URL, email, phone, city, address and postal code
+   - Order statuses: pending (default "Awaiting for Indodana payment", created by the module),
+     success (default "Payment accepted") and failed (default "Canceled")
+4. Make sure the shop is served over https: Indodana only accepts https notification and redirect URLs.
 
-   > If you found this error:<br><br> > `ERROR 1819 (HY000): Your password does not satisfy the current policy requirements`<br><br>
-   > See the solution [here](https://sysfiddler.com/mysql-error-1819-hy000-your-password-does-not-satisfy-the-current-policy-requirements/)
+The module writes its logs to `<prestashop_root>/var/logs/indodana/` (`info.log`, `warning.log`,
+`error.log`).
 
-2. Run your Prestashop application.
+## Local Development
+
+Requirements: PHP 8.3+, Composer and Docker (Docker Desktop on macOS).
+
+The shop runs in Docker (`prestashopv1/dev`): the official PrestaShop 9.2.1 image (Apache, PHP 8.3)
+and MariaDB. PrestaShop files are in `prestashopv1/upload` (git-ignored).
+
+1. Install the shop (first time only, takes a few minutes)
 
    ```shell
-   make prestashopv1-install-dependencies
+   make prestashopv1-shop-install
+   ```
 
+   This installs PrestaShop with demo products, Indonesia as the country and IDR as the currency,
+   then builds and installs the module and configures it for the sandbox.
+   The admin password is random and saved in `prestashopv1/dev/.state/dev-admin-password.txt`
+   (login: `admin@example.com`).
+
+2. Set the Indodana sandbox keys (once; they are stored in the shop)
+
+   ```shell
+   make prestashopv1-seed INDODANA_API_KEY=... INDODANA_API_SECRET=...
+   ```
+
+3. After changing the module, deploy it again (runs the module's upgrade scripts when the version changed)
+
+   ```shell
    make prestashopv1-serve
    ```
 
-   > Make sure `composer` is already installed on your computer
+Other commands:
 
-3. Go to `http://localhost:6041`
+```shell
+make prestashopv1-urls                         # print the shop and admin URLs
+make prestashopv1-log-tail                     # follow the module's info.log
+make prestashopv1-console CMD="prestashop:module:list"
+make prestashopv1-stop                         # stop the containers (also stops the public tunnel)
+```
 
-   > When opening url above for the first time, Prestashop will take a few moments to set up the Prestashop Installation Assistant
+To start over: `make prestashopv1-stop`, then
+`docker compose -f prestashopv1/dev/docker-compose.yml down -v` (deletes the database), and delete
+`prestashopv1/upload`.
 
-4. Follow the Prestashop Installation Assistant until "Store Information" page, see next step.
+### Public HTTPS URL
 
-5. On 'Store Information' page set following values:
+Indodana only accepts https URLs for the notification, cancel and back-to-store URLs, and it must be
+able to reach the notification URL. So the shop is served through a Cloudflare quick tunnel (the
+`tunnel` container, no Cloudflare account needed):
 
-   - Country = `Indonesia`
-   - Shop timezone = `Asia/Jakarta`
-   - Your admin account
+- The URL is a random `https://<words>.trycloudflare.com/`. It is printed by serve, saved in
+  `prestashopv1/dev/.state/dev-base-url.txt`, and shown again with `make prestashopv1-urls`.
+- Every make target that starts the shop points PrestaShop at the current tunnel URL. The URL changes
+  only when the tunnel container restarts (`make prestashopv1-stop`, Docker restart).
+- **Warning:** while the tunnel runs, anyone with the URL can reach the shop AND its back office
+  (`/admin-dev`). Use only test data, never reuse real credentials or API keys from production, keep
+  the random admin password, and run `make prestashopv1-stop` as soon as you are done. The database is
+  published on 127.0.0.1 only, not through the tunnel.
 
-6. On 'System Configuration' page set following values:
+`http://localhost:6401` still reaches the web server directly, but PrestaShop redirects it to the
+tunnel URL.
 
-   - Database name = `prestashopv1`
-   - Database login = `prestashopv1`
-   - Database password = `prestashopv1`
+## Releasing
 
-7. Plese wait for the installation process to complete. It will take a few minutes.
+Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a tag named
+`PrestashopV1-<version>` is pushed. CI (`.github/workflows/ci.yml`, job `prestashopv1-build`) builds
+and lints the module on PHP 8.3, 8.4 and 8.5 for every push and pull request.
 
-8. After the installation process is complete, delete `/install` folder.
+1. Pick the version (semantic versioning). Previous release: PrestashopV1-1.0.0. The PHP 8.3 /
+   SDK 3 / PrestaShop 9 requirement change is breaking, so it is released as 2.0.0.
+2. Set the version in both `plugin/modules/indodana/indodana.php` (`$this->version`) and
+   `plugin/modules/indodana/config.xml` (`<version>`). If the release needs a data change, add
+   `upgrade/upgrade-<version>.php`.
+3. Check the build locally (optional; CI does the same)
 
-9. Open Back Office, login with admin account that you entered earlier.
+   ```shell
+   make prestashopv1-install-dependencies
+   PRESTASHOPV1_VERSION=2.0.0 make prestashopv1-build
+   ```
 
-10. Make sure to enable debug mode and disable cache during development on `Advance Parameters` page.
+   The module is built in `.build/prestashopv1/plugin/modules/indodana`. The build fails if
+   `PRESTASHOPV1_VERSION` does not match the module version. Then test a checkout in the local shop.
+4. Merge the change into master and wait for CI to pass.
+5. Tag the merge commit on master and push the tag
 
-11. Install Indodana payment module on `Modules > Module Catalog` and configure it.
+   ```shell
+   git checkout master && git pull
+   git tag PrestashopV1-2.0.0
+   git push origin PrestashopV1-2.0.0
+   ```
+
+6. The Release workflow creates a GitHub release for the tag with the asset
+   `prestashop_v1-2_0_0.zip` (`indodana/` at the zip root, ready to upload in the back office).
+   The release has no notes; edit it on GitHub to add the changes and requirements
+   (PrestaShop 9.0+, PHP 8.3+).
+
+If the workflow fails, fix the problem, delete the tag (`git push --delete origin PrestashopV1-2.0.0`
+and `git tag -d PrestashopV1-2.0.0`) and push it again.
 
 ---
 
 ## Concepts
 
-A PrestaShop plugin (or in Prestahop, plugin is called **module**) consists of a main PHP file with as many other PHP files as needed, as well as the necessary template (.tpl) files and assets (images, JavaScript, CSS, etc.) to display the module’s interface, whether to the customer (on the front office) or to the merchant (on the back office).
+A PrestaShop plugin (called a **module** in PrestaShop) consists of a main PHP file with as many
+other PHP files as needed, the template (.tpl) files and assets (images, JavaScript, CSS, etc.) to
+display the module's interface to the customer (front office) or to the merchant (back office).
 
-For more information you can visit [Prestashop official documentation site](https://devdocs.prestashop.com/1.7/basics/introduction/).
+For more information, see the [PrestaShop developer documentation](https://devdocs.prestashop-project.org/9/modules/).
 
 ### Module Structure
 
 ```
 📦indodana
- ┣ 📂controllers
- ┣ 📂log
- ┣ 📂tools
+ ┣ 📂controllers/front   approve.php (payment notification), cancel.php, validation.php (checkout)
+ ┣ 📂tools               IndodanaTools.php (order data for the Indodana API),
+ ┃                       IndodanaNotificationHandler.php (payment notification)
  ┣ 📂translations
- ┣ 📂upgrade
- ┣ 📂vendor
- ┣ 📂views
- ┣ 📜autoload.php
- ┣ 📜config.xml
- ┣ 📜index.php
- ┣ 📜indodana.php
+ ┣ 📂upgrade             upgrade-<version>.php scripts, run by PrestaShop when the module is upgraded
+ ┣ 📂vendor              composer dependencies (added by the build)
+ ┣ 📂views/templates     admin/ (configuration page), front/ (error page), hook/ (payment form)
+ ┣ 📜autoload.php        composer autoload and the constants Indodana's common code needs
+ ┣ 📜config.xml          module metadata cache; keep <version> equal to $this->version
+ ┣ 📜indodana.php        main module class
  ┗ 📜logo.png
 ```
 
-- Main file: `indodana.php`
-
-  The main PHP file should have the same name as the module’s root folder. For instance, for the indodana module:
-
-  - Folder name: `/modules/indodana`
-  - Main file name: `/modules/indodana/indodana.php`
-
-- Icon file: `logo.png`
-
-- Templating: the `/views` folder
-
-  This folder contains your module’s template files (.tpl or .html.twig files).
-
-  Depending on your needs, your files are located in differents subfolders:
-
-  - `/views/templates/admin`: For template files used by the module’s administration legacy controllers.
-  - `/views/templates/front`: For template files used by the module’s front office controllers.
-  - `/views/templates/hook`: For template files used by the module’s hooks.
-
-- Make actions and pages: the `/controllers` folder
-
-  This folder contains the Controller files. You can use the same sub-folder paths as for the View files.
-
-- Manage the upgrade: the `/upgrade` folder
-
-  When releasing a new version of the module, the older might need an upgrade of its data or files. This can be done using this folder.
-
-- Cache file: `config.xml`
-
-  It contains some properties on the main module class and optimizes the loading of the module list in the back office.
-
-- Log: the `/log` folder
-
-  This folder contains log files used by Indodana ecommerce plugin.
-
-- Helper: the `/tools` folder
-
-  This folder contains helper file used to get required parameter data for calling indodana API.
-
-- Dependencies: the `/vendor` folder
-
-  This folder contains the dependencies used by this module.
-
-- Autoload file: `autoload.php`
-
-  It contains composer autoload and constants that used by indodana.
+The main PHP file must have the same name as the module's folder: `modules/indodana/indodana.php`.
 
 ### Hooks
 
-Hooks are a way to associate your code to some specific PrestaShop events.
+Hooks associate the module's code with PrestaShop events. The module uses one hook:
 
-Most of the time, they are used to insert content in a page. The place it will be added (header, footer, left or right column …) will depend on the hook you choose.
-
-Hooks can also be used to perform specific actions under certain circumstances (i.e. sending an e-mail to the client on an order creation).
-
-In this module, we use multiple hooks to handle payment:
-
-- `hookPaymentOptions()` : for displaying payment method on v1.7.x
-- `hookPaymentReturn()` : for handle payment return
-- `hookDisplayPayment()` : for displaying payment method on v1.6.x
-- `hookDisplayPaymentReturn()` : for displaying order confirmation page
-
-### ObjectModel class
-
-When you need to fetch data from database, you have to use the ObjectModel class. This is the main object of PrestaShop’s object model. For example:
-
-```
-new Order((int) $orderId);
-```
-
-Code above is used to fetch order details data.
+- `hookPaymentOptions()`: shows Indodana PayLater with its installment options at checkout.
 
 ### Template engine: Smarty
 
-PrestaShop uses Smarty to handle page view.
+PrestaShop uses [Smarty](https://www.smarty.net/) for front office templates. Variables assigned to
+Smarty are available in the template, for example:
 
-You can learn more by going to [Smarty official website](http://www.smarty.net/)
-
-### Passing data to Smarty view
-
-Smarty handles of how the controller interacts with view. In short, any variables assigned to smarty, it will be accessible on view. For example:
-
-```
+```php
 $this->smarty->assign([
   'moduleName' => 'indodana'
 ]);
 ```
 
-We will be able to access the value of `moduleName` variable by using smarty syntax
-`{$moduleName}`
-
-### Backward compatibility with PrestaShop 1.6
-
-PrestaShop 1.6 does not fully support namespaces. They throw some issues when used in specific places.
-
-- In the main class of your module, the keyword `use [...];` will trigger syntax errors when PrestaShop will try to parse the file.
-- ObjectModels can’t be defined in a namespace. The hook generated while managing this entity will be considered as invalid by the Validate class and will trigger fatal errors.
+is used as `{$moduleName}`. Escape output in templates (`{$value|escape:'htmlall':'UTF-8'}`).
 
 ---
 
@@ -208,23 +207,33 @@ PrestaShop 1.6 does not fully support namespaces. They throw some issues when us
 
 ### Back Office
 
-For merchant's admin, we will render a form for module's configuration. This form will ask the merchant's API Key, Secrets, Sandbox/Porduction mode, and so on.
+The configuration page asks for the Indodana API key and secret, sandbox or production mode, store
+details and the order statuses to use.
 
 ### Front Office
 
-On the checkout page, when user will chooses a payment method. We call Indodana API to fetch installment options data then displaying it as radio form.
-
-Once user chooses Indodana payment method and submits the order, we need to post curent transaction details to fetch redirect URL to Indodana payment page.
-
-After user has successfully made a payment, user will be redirected back to the Prestashop order detail page.
+1. At checkout, `hookPaymentOptions()` calls the Indodana API for the installment options of the
+   cart and shows them as radio buttons. Indodana PayLater is disabled when the total is below
+   IDR 10,000 or above IDR 25,000,000, and hidden when the API call fails.
+2. When the customer places the order, the `validation` controller creates the order with the pending
+   status, creates the Indodana transaction (merchant order ID `<id_order>-<order reference>`) and
+   redirects the customer to the Indodana payment page.
+3. After paying, the customer returns to the order confirmation page. If they cancel, Indodana sends
+   them to the `cancel` controller, which marks the order as failed (only an unpaid Indodana order of
+   that customer) and opens the order history.
 
 ### Handling payment notification from Indodana
 
-Indodana will send a notification once the user has successfully made a payment, we will handle the notification to update the order status to 'Payment Accepted' (or according to module configuration `DEFAULT_ORDER_SUCCESS_STATUS`) and display JSON response:
+Indodana POSTs a notification to the `approve` controller once the customer has paid. The module
+checks the request's authorization token, finds the order by merchant order ID and, if the order is
+still pending, sets the success status (default "Payment accepted"). A repeated notification for a
+paid order is answered with OK without changing the order. Response:
 
-```
+```json
 {
-  "status":"OK",
-  "message":"OK"
+  "status": "OK",
+  "message": "OK"
 }
 ```
+
+Rejected requests get `"status": "REJECTED"` with the reason in `message`.

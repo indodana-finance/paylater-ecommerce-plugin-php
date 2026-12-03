@@ -28,16 +28,58 @@
  *  International Registered Trademark & Property of PrestaShop SA
  */
 
+
+require_once _PS_MODULE_DIR_ . 'indodana' . DIRECTORY_SEPARATOR . 'tools' . DIRECTORY_SEPARATOR . 'IndodanaTools.php';
+
+/**
+ * cancellationRedirectUrl: Indodana sends the customer's browser here (GET) when they cancel or
+ * fail the payment. Marks the order as failed, but only when the request proves it belongs to
+ * the order's customer (secure key or logged-in owner) and the order is still awaiting an
+ * Indodana payment, so a forged or cross-site request cannot fail someone else's or a paid order.
+ */
 class IndodanaCancelModuleFrontController extends ModuleFrontController
 {
-  /**
-   * Handle payment notification from Indodana
-   */
   public function postProcess()
   {
-    $order = new Order($_GET['id_order']);
-    $order->setCurrentState(Configuration::get('INDODANA_DEFAULT_ORDER_FAILED_STATUS'));
+    $namespace = '[PrestashopV1-cancel]';
+    $order = new Order((int) Tools::getValue('id_order'));
+
+    if (!Validate::isLoadedObject($order)) {
+      IndodanaCommon\IndodanaLogger::warning(sprintf('%s Order not found: %s', $namespace, (int) Tools::getValue('id_order')));
+    } elseif (!$this->isOwner($order)) {
+      IndodanaCommon\IndodanaLogger::warning(sprintf('%s Order %s: secure key or customer does not match', $namespace, $order->id));
+    } elseif (!$this->isCancellable($order)) {
+      IndodanaCommon\IndodanaLogger::warning(sprintf(
+        '%s Order %s not changed (state: %s)',
+        $namespace,
+        $order->id,
+        $order->getCurrentState()
+      ));
+    } else {
+      $order->setCurrentState((int) Configuration::get('INDODANA_DEFAULT_ORDER_FAILED_STATUS'));
+    }
 
     Tools::redirect('index.php?controller=history');
+  }
+
+  private function isOwner(Order $order)
+  {
+    $key = (string) Tools::getValue('key');
+    if ($key !== '' && hash_equals((string) $order->secure_key, $key)) {
+      return true;
+    }
+
+    $customer = $this->context->customer;
+
+    return $customer
+      && $customer->isLogged(true)
+      && (int) $customer->id === (int) $order->id_customer;
+  }
+
+  private function isCancellable(Order $order)
+  {
+    return $order->module === $this->module->name
+      && !$order->hasBeenPaid()
+      && (int) $order->getCurrentState() === (int) Configuration::get('INDODANA_DEFAULT_ORDER_PENDING_STATUS');
   }
 }

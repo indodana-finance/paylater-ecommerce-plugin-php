@@ -33,7 +33,8 @@ vendor/
 /opencartv2/upload/
 /opencartv2.3/upload/
 /opencartv3/upload/
-/prestashop/upload/
+/prestashopv1/upload/
+/prestashopv1/dev/.state/
 /woocommerce/upload/
 /woocommercev4/upload/
 /woocommercev5/upload/

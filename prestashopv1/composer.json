@@ -1,6 +1,6 @@
 {
   "name": "indodana/indodana-paylater-prestashopv1",
-  "description": "Indodana PayLater module for Prestashop 1.6 & 1.7",
+  "description": "Indodana PayLater module for PrestaShop 9 (PHP 8.3+)",
   "type": "prestashop-module",
   "authors": [
     {
@@ -17,14 +17,22 @@
       "type": "path",
       "url": "../packages/common",
       "options": {
-        "symlink": true
+        "symlink": true,
+        "versions": {
+          "indodana/indodana-paylater-ecommerce-common": "dev-master"
+        }
       }
     }
   ],
   "require": {
+    "php": "^8.3",
+    "indodana/indodana-paylater-sdk": "^3.0",
     "indodana/indodana-paylater-ecommerce-common": "@dev"
   },
   "config": {
-    "prepend-autoloader": false
+    "prepend-autoloader": false,
+    "platform": {
+      "php": "8.3.0"
+    }
   }
 }
